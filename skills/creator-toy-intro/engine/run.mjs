@@ -183,6 +183,11 @@ function saveAnimSnapshot(animPath, outDir) {
         if (existsSync(fp)) hashes[norm] = createHash("sha256").update(readFileSync(fp)).digest("hex");
       }
     }
+    for (const rel of [film.toy, "build/hero.json"].filter(Boolean)) {
+      const norm = String(rel).replace(/\\/g, "/").replace(/^\.\//, "");
+      const fp = fromFilm(norm);
+      if (existsSync(fp)) hashes[norm] = createHash("sha256").update(readFileSync(fp)).digest("hex");
+    }
     writeFileSync(join(outDir, ".texture-hashes.json"), JSON.stringify(hashes, null, 1));
   } catch { /* ignore hash manifest errors */ }
 }
@@ -207,6 +212,11 @@ function purgeStaleResumeFrames(outDir, moreArgs, totalFrames) {
       changed = firstLine === "none" ? new Set() : parseFrameSet(firstLine, totalFrames);
     }
   }
+  const isMainRender = outDir === fromFilm("build/render");
+  const unlinkFrame = (p, fName) => {
+    rmSync(p, { force: true });
+    if (isMainRender) rmSync(join(fromFilm("build/final"), fName), { force: true });
+  };
   let purged = 0, kept = 0;
   const now = new Date();
   for (const f of readdirSync(outDir)) {
@@ -214,10 +224,10 @@ function purgeStaleResumeFrames(outDir, moreArgs, totalFrames) {
     if (!m || !want.has(+m[1])) continue;
     const idx = +m[1], p = join(outDir, f);
     if (changed) {
-      if (changed.has(idx)) { rmSync(p, { force: true }); purged++; }
+      if (changed.has(idx)) { unlinkFrame(p, f); purged++; }
       else if (statSync(p).mtimeMs < animAt) { utimesSync(p, now, now); kept++; }
     } else if (statSync(p).mtimeMs < animAt - 50) {
-      rmSync(p, { force: true });
+      unlinkFrame(p, f);
       purged++;
     }
   }
@@ -344,6 +354,16 @@ const gate = (full) => {
 
 for (const [i, step] of steps.entries()) {
   const more = i === steps.length - 1 ? extra : [];
+  // Auto-refresh hero + anim when toy.json was updated after build/anim.json so baked part lists & finishes never lag
+  if (["previs", "render", "sample", "estimate", "animatic"].includes(step) && !(step === "animatic" && more.includes("--stop"))) {
+    const animPath = fromFilm("build/anim.json");
+    const toyPath = film.toy ? fromFilm(film.toy) : null;
+    if (existsSync(animPath) && toyPath && existsSync(toyPath) && statSync(toyPath).mtimeMs > statSync(animPath).mtimeMs + 10 && !steps.slice(0, i).includes("anim")) {
+      console.log(`(${film.toy} changed since build/anim.json was built: refreshing hero + anim first)`);
+      run("node", [fromSkill("engine/scripts/dump-hero.mjs")]);
+      run("node", [fromSkill("engine/scripts/export-anim.mjs")]);
+    }
+  }
   // the animatic is part of making the storyboard; the full render waits for the page and the user's sign-off
   // (preview frames, the animatic and the estimate need only that nothing breaks)
   if ((step === "animatic" && !more.includes("--stop")) || step === "estimate" || step === "sample" || step === "previs") gate(false);
@@ -457,7 +477,10 @@ for (const [i, step] of steps.entries()) {
       const totalFrames = film.format.duration * film.format.fps;
       const all = more.includes("--frames") ? [] : ["--frames", `1-${totalFrames}`];
       const outIdx = more.indexOf("--out");
-      const outDir = fromFilm(outIdx >= 0 && more[outIdx + 1] ? more[outIdx + 1] : "build/render");
+      const outRel = outIdx >= 0 && more[outIdx + 1] ? more[outIdx + 1] : "build/render";
+      const outDir = fromFilm(outRel);
+      const isPreviewOut = /^(?:\.\/)?build\/(?:previs|eev)(?:\/|$)/.test(outRel.replace(/\\/g, "/")) && process.env.COLAB_ALL !== "1";
+      const renderBin = isPreviewOut ? localBlender : blender;
       const { purged, kept, broken } = purgeStaleResumeFrames(outDir, more, totalFrames);
       if (broken > 0) console.log(`(removed ${broken} truncated/mismatched frame(s) in ${outDir === fromFilm("build/render") ? "build/render" : outDir})`);
       if (purged > 0) console.log(`(invalidated ${purged} stale frame(s) in ${outDir === fromFilm("build/render") ? "build/render" : outDir}${kept > 0 ? `; kept ${kept} unchanged` : ""})`);
@@ -466,10 +489,31 @@ for (const [i, step] of steps.entries()) {
       console.log(`\n${SLEEP_NOTE}`);
       const scPath = scene();
       const bArgs = ["-b", "--factory-startup", "--python-exit-code", "1", "-P", scPath, "--", ...all, ...more];
-      const [cmd, args] = awake(blender, bArgs);
+      const [cmd, args] = awake(renderBin, bArgs);
       const fbArgs = bArgs.includes("--resume") ? bArgs : [...bArgs, "--resume"];
-      const fallback = remoteFallback ? (() => { const [fc, fa] = awake(remoteFallback, fbArgs); return { bin: remoteFallback, cmd: fc, args: fa }; })() : null;
+      const fallback = !isPreviewOut && remoteFallback ? (() => { const [fc, fa] = awake(remoteFallback, fbArgs); return { bin: remoteFallback, cmd: fc, args: fa }; })() : null;
       await runRender(cmd, args, outDir, { fallback });
+      if (!isPreviewOut && existsSync(fromFilm("build/anim.json"))) {
+        const fc = spawnSync(PY, [fromSkill("engine/lib/framecheck.py"), FILM, outDir], { cwd: FILM, env: toolEnv({ FILM, SKILL: fromSkill() }), encoding: "utf8" });
+        if (fc.status === 0) {
+          try {
+            const bad = JSON.parse((fc.stdout ?? "").trim().split(/\r?\n/).pop() ?? "{}");
+            if (Array.isArray(bad.frames) && bad.frames.length > 0 && bad.ranges) {
+              console.error(`\n! detected ${bad.frames.length} blacked-out hero frame(s) (${bad.ranges}); unlinking and re-rendering...`);
+              for (const fn of bad.frames) {
+                const nm = `${String(fn).padStart(4, "0")}.png`;
+                rmSync(join(outDir, nm), { force: true });
+                if (outDir === fromFilm("build/render")) rmSync(join(fromFilm("build/final"), nm), { force: true });
+              }
+              const cleanMore = more.filter((v, j) => v !== "--frames" && more[j - 1] !== "--frames" && v !== "--resume");
+              const healBArgs = ["-b", "--factory-startup", "--python-exit-code", "1", "-P", scPath, "--", "--frames", bad.ranges, ...cleanMore];
+              const [hCmd, hArgs] = awake(renderBin, healBArgs);
+              const hFb = remoteFallback ? (() => { const [fc2, fa2] = awake(remoteFallback, [...healBArgs, "--resume"]); return { bin: remoteFallback, cmd: fc2, args: fa2 }; })() : null;
+              await runRender(hCmd, hArgs, outDir, { fallback: hFb });
+            }
+          } catch { /* ignore JSON parse errors */ }
+        }
+      }
       if (existsSync(fromFilm("build/anim.json")) && pngCount(outDir) >= totalFrames) {
         saveAnimSnapshot(fromFilm("build/anim.json"), outDir);
       }
@@ -511,6 +555,22 @@ for (const [i, step] of steps.entries()) {
       const fbArgs = bArgs.includes("--resume") ? bArgs : [...bArgs, "--resume"];
       const fallback = remoteFallback ? (() => { const [fc, fa] = awake(remoteFallback, fbArgs); return { bin: remoteFallback, cmd: fc, args: fa }; })() : null;
       await runRender(cmd, args, sampleDir, { fallback });
+      if (existsSync(fromFilm("build/anim.json"))) {
+        const fc = spawnSync(PY, [fromSkill("engine/lib/framecheck.py"), FILM, sampleDir], { cwd: FILM, env: toolEnv({ FILM, SKILL: fromSkill() }), encoding: "utf8" });
+        if (fc.status === 0) {
+          try {
+            const bad = JSON.parse((fc.stdout ?? "").trim().split(/\r?\n/).pop() ?? "{}");
+            if (Array.isArray(bad.frames) && bad.frames.length > 0 && bad.ranges) {
+              console.error(`\n! detected ${bad.frames.length} blacked-out sample frame(s) (${bad.ranges}); unlinking and re-rendering...`);
+              for (const fn of bad.frames) rmSync(join(sampleDir, `${String(fn).padStart(4, "0")}.png`), { force: true });
+              const healArgs = ["-b", "--factory-startup", "--python-exit-code", "1", "-P", scene(), "--", "--frames", bad.ranges, "--samples", "48", "--scale", "100", "--out", "build/sample", ...rest];
+              const [hCmd, hArgs] = awake(blender, healArgs);
+              const hFb = remoteFallback ? (() => { const [fc2, fa2] = awake(remoteFallback, [...healArgs, "--resume"]); return { bin: remoteFallback, cmd: fc2, args: fa2 }; })() : null;
+              await runRender(hCmd, hArgs, sampleDir, { fallback: hFb });
+            }
+          } catch { /* ignore JSON parse errors */ }
+        }
+      }
       run(...awake(PY, [fromSkill("engine/scripts/finish.py"), "--in", "build/sample", "--out", (film.output ?? "out/film.mp4").replace(/(\.mp4)?$/, "-sample.mp4")]));
       break;
     }

@@ -395,8 +395,27 @@ def vertex_paint(nt, p, finish="vinyl"):
     p.inputs["Coat Weight"].default_value = 0.2 if finish == "skin" else 0.15
     p.inputs["Coat Roughness"].default_value = 0.25
     if finish == "skin":
-        p.inputs["Subsurface Weight"].default_value = 0.18
-        p.inputs["Subsurface Radius"].default_value = (1.0, 0.45, 0.25)
+        # Warm skin keeps red-biased subsurface scattering (1.0, 0.45, 0.25); achromatic white/grey comic vinyl
+        # (HSV saturation < 0.02) transitions smoothly to neutral porcelain scattering so B&W toys never turn pink.
+        sep = nt.nodes.new("ShaderNodeSeparateColor")
+        sep.mode = "HSV"
+        nt.links.new(a.outputs["Color"], sep.inputs["Color"])
+        sat = nt.nodes.new("ShaderNodeMapRange")
+        sat.interpolation_type = "SMOOTHSTEP"
+        sat.inputs["From Min"].default_value = 0.02
+        sat.inputs["From Max"].default_value = 0.08
+        nt.links.new(sep.outputs["Saturation"], sat.inputs["Value"])
+        rad = nt.nodes.new("ShaderNodeMix")
+        rad.data_type = "VECTOR"
+        nt.links.new(sat.outputs["Result"], rad.inputs["Factor"])
+        rad.inputs["A"].default_value = (0.35, 0.35, 0.35)
+        rad.inputs["B"].default_value = (1.0, 0.45, 0.25)
+        nt.links.new(rad.outputs["Result"], p.inputs["Subsurface Radius"])
+        wt = nt.nodes.new("ShaderNodeMapRange")
+        wt.inputs["To Min"].default_value = 0.05
+        wt.inputs["To Max"].default_value = 0.18
+        nt.links.new(sat.outputs["Result"], wt.inputs["Value"])
+        nt.links.new(wt.outputs["Result"], p.inputs["Subsurface Weight"])
         p.inputs["Subsurface Scale"].default_value = 0.0015
 
 

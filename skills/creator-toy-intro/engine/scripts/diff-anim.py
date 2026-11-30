@@ -181,9 +181,12 @@ def image_frames(anim, images):
     cam_pos = _world_pos(anim, "camera", N) if "camera" in anim.get("tracks", {}) else None
     hit = np.zeros(F, bool)
     matched = []
-    for obj in anim.get("objects", []):
-        if any(_media_matches(p, targets) for p in _object_media(obj)):
-            name = obj["name"]
+    objs = anim.get("objects", [])
+    use_all_hero = any(str(t).strip() == "__hero__" for t in targets)
+    for obj in objs:
+        name = obj["name"]
+        matched_hero = use_all_hero and (name == "hero" or name.startswith("hero_"))
+        if matched_hero or any(_media_matches(p, targets) for p in _object_media(obj)):
             matched.append(name)
             vis = _pad(visible(anim, name, N, cam_pos))
             i = np.flatnonzero(vis)
@@ -243,7 +246,27 @@ def newer_images(anim, film_dir, ref_path):
                 found.append(rel)
             elif prev_hash and _file_sha256(fp) != prev_hash:
                 found.append(rel)
-    return sorted(found)
+    # Also detect edits to toy.json / build/hero.json (e.g. procedural part colours/finishes) via saved_hashes
+    toy_rel = "toy.json"
+    try:
+        toy_rel = json.loads((Path(film_dir) / "film.json").read_text(encoding="utf-8")).get("toy") or "toy.json"
+    except Exception:
+        pass
+    for meta_rel in (toy_rel, "build/hero.json"):
+        mfp = Path(film_dir) / meta_rel
+        if not mfp.is_file():
+            continue
+        norm_m = str(meta_rel).replace("\\", "/").lstrip("./")
+        prev_h = saved_hashes.get(norm_m)
+        if mfp.stat().st_mtime > cutoff:
+            if prev_h and _file_sha256(mfp) == prev_h:
+                continue
+            found.append("__hero__")
+            break
+        elif prev_h and _file_sha256(mfp) != prev_h:
+            found.append("__hero__")
+            break
+    return sorted(set(found))
 
 
 def format_ranges(frames):

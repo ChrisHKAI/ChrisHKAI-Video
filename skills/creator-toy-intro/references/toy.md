@@ -33,6 +33,21 @@ Something in between (a mascot with stubby feet and no arms) gets exactly
 what it shows. When the picture leaves it open, show the user both and let
 them pick.
 
+**Monochrome and line-art drawings stay monochrome.** When the creator's avatar
+is a black-and-white hand-drawn comic, chibi or line-art figure, build the 3D
+vinyl toy in pure porcelain white and glossy ink black (`toyFrom:
+["assets/avatar.jpg"]`): never borrow skin, hair or clothing colours from a
+colourful profile banner unless the user explicitly asks to colourise the toy
+(`film.json` `"colorizeToy": true`; `check` and `palette` warn otherwise). Keep
+the banner's colours for the stage world, props and torn-paper labels.
+
+For comic ink lines on curved sculpted domes (hair strands across a white crown
+or top-knot bun, a folded headband's seam, visor contour strokes), project
+smooth 2D Bezier polylines (`bez2d`, >=16 segments) onto the surface vertices
+in `(x, z)` or cylindrical `(theta, z)` inside `paint_<part>(v, n)` rather than
+unioning 3D Bezier tubes—3D tubes on an ellipsoid easily sink below the surface
+as broken dots or poke out past the temples.
+
 A toy without arms plays the same story with its whole body (the rig does
 it, engine/lib/rig.js): where the story points, it leans towards what it
 points at; a wave tips and wobbles it; a cheer is a lean back. A toy without

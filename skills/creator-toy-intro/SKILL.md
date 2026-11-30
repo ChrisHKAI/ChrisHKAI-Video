@@ -263,7 +263,8 @@ per platform in `publish` (`covers` alone re-cuts them). Look at
 `build/covers-check.jpg`: every cut drawn on the frame, the covers beside it;
 a cut that loses part of the end card is reported.
 
-Previews: `render -- --frames 13,49,121 --samples 32 --scale 50 --out build/previs`.
+Previews: `FILM=<film> node engine/run.mjs previs` (renders all storyboard and
+compare preview frames locally at half size; `-- --frames 13,49,121` for a subset).
 Then `safezone`: the platforms' own controls (top bar, captions, the
 buttons column) laid over the previews in `build/safezone-check.jpg`, with
 the safe box clear of all of them; include a frame of the end card's hold to

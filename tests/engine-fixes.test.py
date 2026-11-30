@@ -2384,6 +2384,192 @@ class V0824EngineImprovementTests(unittest.TestCase):
                 im1.load()
                 self.assertEqual(im1.size, (32, 18))
 
+    def test_v0825_monochrome_avatar_guard_framecheck_blackout_toy_diff_and_cli_ergonomics(self):
+        from PIL import Image, ImageDraw
+        import colors
+        import framecheck
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fdir = Path(tmp)
+            (fdir / "assets").mkdir(parents=True)
+            (fdir / "build/toy").mkdir(parents=True)
+            (fdir / "build/render").mkdir(parents=True)
+            (fdir / "research").mkdir(parents=True)
+
+            # 1) Monochrome line-art avatar (white + black ink, zero chroma)
+            av = Image.new("RGB", (128, 128), (250, 250, 248))
+            d = ImageDraw.Draw(av)
+            d.ellipse((24, 24, 104, 104), outline=(18, 18, 20), width=6)
+            av.save(fdir / "assets/avatar.jpg", quality=95)
+
+            verts = np.array([[0, 0, 0], [0.05, 0, 0], [0, 0.05, 0], [0, 0, 0.05]], dtype=np.float32)
+            faces = np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int32)
+            # Linear RGB for warm peach (#F7CFB6 -> ~[0.93, 0.62, 0.46])
+            peach_lin = np.tile(np.array([[0.93, 0.62, 0.46]], dtype=np.float32), (4, 1))
+            bw_lin = np.tile(np.array([[0.92, 0.92, 0.91]], dtype=np.float32), (4, 1))
+            np.savez_compressed(fdir / "build/toy/head.npz", verts=verts, faces=faces, color=peach_lin, rough=np.full(4, 0.35, np.float32))
+
+            (fdir / "toy.json").write_text(json.dumps({
+                "name": "B&W Chibi",
+                "kit": "sculpt",
+                "height": 0.118,
+                "joints": {"body": {"p": [0, 0, 0], "parent": None}},
+                "parts": [{"name": "head", "shape": "mesh", "file": "build/toy/head.npz", "mat": "paint", "finish": "vinyl", "group": "body"}],
+            }))
+            (fdir / "film.json").write_text(json.dumps({
+                "id": "mono-guard-test",
+                "template": "isnail-30",
+                "theme": "x-desktop",
+                "format": {"fps": 30, "bpm": 120, "duration": 0.4, "size": [160, 90]},
+                "profile": {"name": "Serena", "handle": "369Serena", "avatar": "assets/avatar.jpg"},
+                "toyFrom": ["assets/avatar.jpg"],
+                "toy": "toy.json",
+                "cta": {"name": "Serena", "handle": "@369Serena", "slogan": ["AI"]},
+            }))
+
+            mm = colors.monochrome_avatar_mismatch(fdir)
+            self.assertIsNotNone(mm)
+            self.assertEqual(mm["avatar"], "assets/avatar.jpg")
+            self.assertEqual(mm["part"], "head")
+            self.assertGreater(mm["coloredShare"], 0.9)
+
+            # Opt-in colorizeToy suppresses the warning
+            fjson = json.loads((fdir / "film.json").read_text())
+            fjson["colorizeToy"] = True
+            (fdir / "film.json").write_text(json.dumps(fjson))
+            self.assertIsNone(colors.monochrome_avatar_mismatch(fdir))
+
+            # Pure B&W mesh without colorizeToy -> clean (None)
+            del fjson["colorizeToy"]
+            (fdir / "film.json").write_text(json.dumps(fjson))
+            np.savez_compressed(fdir / "build/toy/head.npz", verts=verts, faces=faces, color=bw_lin, rough=np.full(4, 0.35, np.float32))
+            self.assertIsNone(colors.monochrome_avatar_mismatch(fdir))
+
+            # 2) framecheck.corrupted_hero_frames detects GPU attribute blackout frames while ignoring foreground cards
+            N = 10
+            anim = {
+                "fps": 30, "sub": 1, "frames": N, "samples": N,
+                "objects": [
+                    {"name": "camera", "parent": "root", "camera": True, "tr": [0, 0.06, 0.6, 0, 0, 0, 1, 1, 1, 1]},
+                    {"name": "hero", "parent": "root", "tr": [0, 0, 0, 0, 0, 0, 1, 1, 1, 1]},
+                    {"name": "hero_head", "parent": "hero", "geo": {"type": "mesh", "file": "build/toy/head.npz"}, "mat": {"type": "toy", "key": "paint"}, "tr": [0, 0, 0, 0, 0, 0, 1, 1, 1, 1]},
+                ],
+                "tracks": {
+                    "camera": [[0, 0, 0.06, 0.6, 0, 0, 0, 1, 1, 1, 1], [N - 1, 0, 0.06, 0.6, 0, 0, 0, 1, 1, 1, 1]],
+                    "hero": [[0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1], [N - 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1]],
+                },
+                "colors": {},
+                "scalars": {"fov": [30.0] * N},
+            }
+            (fdir / "build/anim.json").write_text(json.dumps(anim))
+            for fn in range(1, N + 1):
+                im = Image.new("RGB", (160, 90), (12, 14, 18))
+                # Draw white hero silhouette in center except on blacked-out frames 4, 6, 7
+                fill = (1, 1, 1) if fn in (4, 6, 7) else (228, 228, 226)
+                ImageDraw.Draw(im).rectangle((68, 18, 92, 74), fill=fill)
+                im.save(fdir / f"build/render/{fn:04d}.png")
+
+            fc_res = framecheck.corrupted_hero_frames(fdir, fdir / "build/render")
+            self.assertEqual(fc_res["frames"], [4, 6, 7])
+            self.assertEqual(fc_res["ranges"], "4,6-7")
+
+            # 3) diff-anim.py invalidates hero frames when toy.json changes relative to .texture-hashes.json
+        with tempfile.TemporaryDirectory() as tmp2:
+            fdir2 = Path(tmp2)
+            (fdir2 / "build/render").mkdir(parents=True)
+            (fdir2 / "research").mkdir(parents=True)
+            (fdir2 / "film.json").write_text(json.dumps({"id": "diff-toy-test", "toy": "toy.json"}))
+            (fdir2 / "toy.json").write_text(json.dumps({"colors": {"body": "#FFFFFF"}}))
+            anim2 = {
+                "fps": 30, "sub": 1, "frames": 4, "samples": 4,
+                "objects": [
+                    {"name": "camera", "parent": "root", "camera": True, "tr": [0, 0, 1, 0, 0, 0, 1, 1, 1, 1]},
+                    {"name": "hero", "parent": "root", "tr": [0, 0, 0, 0, 0, 0, 1, 1, 1, 1]},
+                    {"name": "hero_body", "parent": "hero", "geo": {"type": "roundBox", "size": [0.04, 0.04, 0.04], "radius": 0.01}, "mat": {"type": "toy", "key": "body"}, "tr": [0, 0, 0, 0, 0, 0, 1, 1, 1, 1]},
+                ],
+                "tracks": {
+                    "camera": [[0, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1], [3, 0, 0, 1, 0, 0, 0, 1, 1, 1, 1]],
+                    "hero": [[0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0], [1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0], [2, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1], [3, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1]],
+                },
+                "colors": {}, "scalars": {},
+            }
+            snap = fdir2 / "build/render/.anim-snapshot.json"
+            cur_anim = fdir2 / "build/anim.json"
+            snap.write_text(json.dumps(anim2))
+            cur_anim.write_text(json.dumps(anim2))
+            import hashlib
+            h_old = hashlib.sha256((fdir2 / "toy.json").read_bytes()).hexdigest()
+            (fdir2 / "build/render/.texture-hashes.json").write_text(json.dumps({"toy.json": h_old}))
+            # Modify toy.json colours
+            (fdir2 / "toy.json").write_text(json.dumps({"colors": {"body": "#141416"}}))
+            dr = subprocess.run(
+                [sys.executable, str(SCRIPTS / "diff-anim.py"), str(snap), str(cur_anim), "--since", str(snap)],
+                env={**os.environ, "FILM": str(fdir2), "SKILL": str(SKILL)},
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(dr.stdout.strip(), "2-4")
+
+            # 4) story-test.mjs --resign with FILM env var (no positional film dir) does not mistake note for path
+            direction = {
+                "id": "bw-arc", "title": "黑白木瓜", "premise": "裸辞学AI", "retold": "就是那个木瓜",
+                "payoff": "76.4万", "why": "真实经历",
+                "hook": {"question": "为什么？", "visual": "公仔弹出", "text": "拿回主动权"},
+                "scene": {"where": "木瓜舞台", "wants": "提效", "stuck": "加班", "turn": "五路自动化"},
+                "heart": {"who": "裸辞白领", "why": "热爱自由", "forWhom": "小白", "moment": "73 Stars"},
+                "frames": [{"picture": "research/frames/a-1.jpg", "seen": "弹出", "words": ["Serena"]}],
+                "gaps": [],
+                "beats": [{"story": "s1", "role": "转折", "action": {"does": "推起总控台", "means": "告别手动加班"}}],
+            }
+            facts = {
+                "profile": {"name": "Serena", "handle": "@369Serena"},
+                "story": [{"id": "s1", "line": "自动化", "action": {"does": "推起总控台", "means": "告别手动加班"}}],
+                "directions": [direction],
+                "picks": {"direction": "bw-arc"},
+                "toy": {"images": ["assets/avatar.jpg"], "confirmed": True, "description": "纯黑白公仔"},
+            }
+            (fdir2 / "research/facts.json").write_text(json.dumps(facts, indent=2))
+            (fdir2 / "research/story-test.json").write_text(json.dumps({
+                "verdict": "ready", "signature": "stale-sig",
+                "takeaway": "木瓜", "continuation": "顺畅", "specificity": "76.4万", "numbers": "单次",
+                "freshness": "全新", "ending": "清晰", "actionMeaning": "明确", "material": "原帖",
+                "heart": "真诚", "shown": "直观", "retold": "一致", "scene": "有转折",
+                "wordless": "可读", "silent": "可读", "blind": "一致", "issues": [],
+                "actions": [{"beat": "s1", "meaning": "自动化"}],
+            }))
+            r_resign = subprocess.run(
+                ["node", str(SCRIPTS / "story-test.mjs"), "--resign", "Updated toy to pure B&W line-art"],
+                env={**os.environ, "FILM": str(fdir2)},
+                capture_output=True, text=True, check=True,
+            )
+            self.assertIn("signed again", r_resign.stdout)
+
+            # 5) lookdev.py --poses accepts space-separated AND comma-separated pose specs in one Blender call,
+            #    and toyblend.vertex_paint("skin") wires HSV-saturation-gated neutral SSS for B&W comic vinyl
+            blender_bin = "/Applications/Blender.app/Contents/MacOS/Blender"
+            if not Path(blender_bin).exists():
+                blender_bin = shutil.which("blender") or ""
+            if blender_bin:
+                (fdir2 / "film.json").write_text(json.dumps({
+                    "id": "poses-space-test", "theme": "x-desktop",
+                    "format": {"fps": 30, "bpm": 120, "duration": 1, "size": [160, 90]},
+                    "toy": "toy.json",
+                }))
+                (fdir2 / "toy.json").write_text(json.dumps({
+                    "name": "Mini", "height": 0.1,
+                    "colors": {"white": "#F7F7F5"},
+                    "joints": {"body": {"p": [0, 0, 0], "parent": None}, "armR": {"p": [-0.01, 0.05, 0], "parent": "body"}, "armL": {"p": [0.01, 0.05, 0], "parent": "body"}},
+                    "parts": [{"name": "core", "shape": "ellipsoid", "r": [0.02, 0.03, 0.02], "pos": [0, 0.04, 0], "mat": "white", "group": "body"}],
+                }))
+                subprocess.run(["node", str(SCRIPTS / "dump-hero.mjs")], env={**os.environ, "FILM": str(fdir2)}, check=True, capture_output=True)
+                r_poses = subprocess.run(
+                    [blender_bin, "-b", "--factory-startup", "--python-exit-code", "1", "-P", str(SCRIPTS / "lookdev.py"),
+                     "--", "--poses", "stand", "hop,cheer", "--samples", "2"],
+                    env={**os.environ, "FILM": str(fdir2), "SKILL": str(SKILL)},
+                    capture_output=True, text=True, check=True,
+                )
+                for p_nm in ("stand.png", "hop.png", "cheer.png"):
+                    self.assertTrue((fdir2 / "build/poses" / p_nm).is_file(), f"missing {p_nm}: {r_poses.stdout}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -13,7 +13,9 @@ import { fileURLToPath } from "node:url";
 import { storyTestInput, storyTestSignature, storyTestIssues } from "../lib/story-test.js";
 import { findPython, toolEnv } from "../lib/tools.js";
 
-const dir = resolve(process.argv.slice(2).find((x) => !x.startsWith("--")) ?? process.env.FILM ?? ".");
+const VALUE_FLAGS = new Set(["--resign"]);
+const posArg = process.argv.slice(2).find((x, idx, arr) => !x.startsWith("--") && (idx === 0 || !VALUE_FLAGS.has(arr[idx - 1])));
+const dir = resolve(posArg ?? process.env.FILM ?? ".");
 
 // the films delivered before, in words (engine/lib/ledger.py): what step 5's question "a repeat of another film?" is
 // asked against. No ledger, or no python, leaves the question to the reviewer's own memory, and says so.

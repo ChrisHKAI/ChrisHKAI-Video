@@ -85,6 +85,18 @@ want = sum(len(PLATFORMS[p]["covers"][orient]) for p in publish)
 have = len(list((FILM / "out/covers").glob("*.jpg"))) if (FILM / "out/covers").exists() else 0
 say(have >= want, f"{have} covers for {', '.join(PLATFORMS[p]['name'] for p in publish)} (expected {want})")
 
+# ── rendered hero frames: catch transient GPU vertex-attribute blackouts ────
+if OUT.resolve() == (FILM / FILM_JSON.get("output", "out/film.mp4")).resolve() and (FILM / "build/render").is_dir():
+    import framecheck  # noqa: E402
+    fc = framecheck.corrupted_hero_frames(FILM, FILM / "build/render")
+    if fc["checked"] >= 6:
+        say(
+            not fc["frames"],
+            "hero frames: no GPU shader blackouts"
+            if not fc["frames"]
+            else f"{len(fc['frames'])} blacked-out hero frame(s) in build/render ({fc['ranges']}): unlink and re-render them",
+        )
+
 # ── a sheet of the film to look at ──────────────────────────────────────────
 sheet = FILM / "build/qa-sheet.jpg"
 cols, rows = (6, 2) if orient == "portrait" else (4, 3)

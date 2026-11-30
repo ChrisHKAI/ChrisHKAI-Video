@@ -306,7 +306,12 @@ if "--poses" in argv:
     book = json.loads((Path(__file__).resolve().parents[1] / "lib/poses.json").read_text())
     poses = {**book["poses"], **(FILM_JSON.get("poses") or {})}
     i = argv.index("--poses")
-    asked = argv[i + 1].split(",") if i + 1 < len(argv) and not argv[i + 1].startswith("--") else list(poses)
+    raw_specs = []
+    j = i + 1
+    while j < len(argv) and not argv[j].startswith("--"):
+        raw_specs.extend(s.strip() for s in argv[j].split(",") if s.strip())
+        j += 1
+    asked = raw_specs if raw_specs else list(poses)
     out = ROOT / arg("--out", "build/poses")
     out.mkdir(parents=True, exist_ok=True)
     scene.render.film_transparent = True

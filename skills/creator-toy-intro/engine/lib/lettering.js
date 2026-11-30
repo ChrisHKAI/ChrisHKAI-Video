@@ -40,10 +40,16 @@ export function eyePoint(eye) {
   return p;
 }
 
-// the turn that faces a line standing at `at` to the camera at `eye` (its +z towards it: turned, then leant back)
+// the turn that faces a line standing at `at` to the camera at `eye` (its +z towards it: turned, then leant back).
+// If the caller accidentally swapped `(atPos, cameraSample)` where `at` is a `{ pos }` / `{ tr: { p } }` camera object,
+// unwrap and swap automatically so the object still faces the camera instead of turning 180° away or producing NaN.
 export function facing(eye, at) {
-  const e = eyePoint(eye);
-  const d = [e[0] - at[0], e[1] - at[1], e[2] - at[2]];
+  const atIsCamObj = at && typeof at === "object" && !Array.isArray(at) && (Array.isArray(at.pos) || Array.isArray(at.tr?.p));
+  const eyeIsBareVec = Array.isArray(eye);
+  const [camArg, posArg] = atIsCamObj && eyeIsBareVec ? [at, eye] : [eye, at];
+  const e = eyePoint(camArg);
+  const a = eyePoint(posArg);
+  const d = [e[0] - a[0], e[1] - a[1], e[2] - a[2]];
   return qMul(qEuler(0, Math.atan2(d[0], d[2]), 0), qEuler(-Math.atan2(d[1], Math.hypot(d[0], d[2])), 0, 0));
 }
 

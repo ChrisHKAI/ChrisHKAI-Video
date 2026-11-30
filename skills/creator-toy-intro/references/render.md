@@ -173,9 +173,12 @@ Give the user the film, the effects-only cut where there is one, and the
 covers, each named for its platform. Offer, once, to write each platform's
 post: a title and a caption in the creator's voice, with what the film
 promotes and the link, kept within each app's limits (X: 280 characters
-unless they have Premium; 小红书: a title of at most 20 characters). Never
-add a credit for this skill to the picture; at most suggest a hashtag in
-the caption.
+unless they have Premium; 小红书: a title of at most 20 characters). Match the
+suggested post caption's script and phrasing to `film.json` `"language"` (for
+instance, Simplified Chinese Mandarin when tagging or promoting a `zh-Hans`
+creator on X, even when chatting with the user in Cantonese / `zh-Hant`),
+unless the user asks for another script. Never add a credit for this skill to
+the picture; at most suggest a hashtag in the caption.
 
 Once the user takes the film, keep it in the ledger:
 `FILM=<film> node <skill>/engine/run.mjs ledger -- --add`. It records the

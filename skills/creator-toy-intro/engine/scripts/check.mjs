@@ -8,9 +8,11 @@
 // usage: FILM=<film folder> node engine/scripts/check.mjs [--quiet: only ! and ✗] [--render: and the storyboard
 //        page's checks and the user's sign-off, before the full render]
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { film, FILM, fromFilm, fromSkill, TEMPLATE, fromTemplate, importTemplate } from "../lib/film.js";
+import { findPython, toolEnv } from "../lib/tools.js";
 import { numberProvenanceIssues, resolveDirection } from "../lib/research.js";
 import { storyTestIssues } from "../lib/story-test.js";
 import { clearance, describe, solidClashes, describeClashes, labelOverlaps, describeLabelOverlaps, lineOverlaps, describeLineOverlaps, edgeCrops, describeEdgeCrops, sunkLetters, fastReveal, floatingSmallLetters, describeFloatingLetters, offStageHero, describeOffStageHero, offStageObjects, describeOffStageObjects, oversizedUiBoxes, describeOversizedUiBoxes, movieWraps, describeMovieWraps, cardScreenOverlaps, describeCardScreenOverlaps, heroFaceOcclusions, describeHeroFaceOcclusions, confettiOverText, describeConfettiOverText, lineBackdropClashes, describeLineBackdropClashes, propCoversToyBody, describePropCoversToyBody, heroStreaksOverText, describeHeroStreaksOverText, edgeOnCards, describeEdgeOnCards, pedestalSideClashes, describePedestalSideClashes, cardBezelMismatches, describeCardBezelMismatches, frameSlicesCard, describeFrameSlicesCard, sparksOverHeroFace, describeSparksOverHeroFace, plaqueInControlsZone, describePlaqueInControlsZone, preCutHeroGap, describePreCutHeroGap, propBlocksCard, describePropBlocksCard, floatingCtaBase, describeFloatingCtaBase, ctaPropBlocksLabels, describeCtaPropBlocksLabels, emptyCutFrames, describeEmptyCutFrames, coplanarCards, describeCoplanarCards, buriedCompoundCores, describeBuriedCompoundCores, lingeringPainHeadlines, describeLingeringPainHeadlines, flashCards, describeFlashCards, tinyShowcaseCards, describeTinyShowcaseCards, cardCoversBackdropProp, describeCardCoversBackdropProp } from "../lib/clearance.js";
@@ -60,6 +62,24 @@ if (!toy) {
     for (const f of found) say(f.kind === "floating" && process.argv.includes("--render") ? "bad" : "warn", `the toy: ${f.text}`, "references/toy.md, \"In one piece\"");
     if (!found.length) say("ok", "the toy is in one piece");
   } else if (existsSync(tp)) say("warn", "the toy changed since its parts were checked", "FILM=<film> node <skill>/engine/run.mjs hero lookdev -- --parts");
+  // Monochrome / line-art avatar guard: warn when a B&W reference drawing was given colour without "colorizeToy": true
+  if (film.colorizeToy !== true) {
+    const palFile = fromFilm("build/palette.json");
+    const toyPath = fromFilm(film.toy);
+    let mono = null;
+    if (existsSync(palFile) && statSync(palFile).mtimeMs >= statSync(toyPath).mtimeMs) {
+      mono = json("build/palette.json")?.monochromeMismatch ?? null;
+    } else {
+      const py = findPython();
+      if (py) {
+        const pr = spawnSync(py, ["-c", "import json, sys; sys.path.insert(0, sys.argv[1]); import colors; print(json.dumps(colors.monochrome_avatar_mismatch(sys.argv[2])))", fromSkill("engine/lib"), FILM], { encoding: "utf8", env: toolEnv({ FILM, SKILL: fromSkill() }) });
+        if (pr.status === 0) { try { mono = JSON.parse((pr.stdout ?? "").trim()); } catch { mono = null; } }
+      }
+    }
+    if (mono) {
+      say("warn", `monochrome avatar ${mono.avatar} is black-and-white, but ${Math.round(mono.coloredShare * 100)}% of the 3D toy was given colour (e.g. ${mono.part} ${mono.hex})`, "keep a black-and-white character black-and-white (banner colours belong on the stage and props, not toyFrom), or set \"colorizeToy\": true in film.json if the user asked for colour");
+    }
+  }
 }
 
 // ── what research put in film.json ──────────────────────────────────────────
@@ -235,10 +255,13 @@ if (past("toy") && toy && film.profile) {
   // previewing, a stop before the full render
   const animPath = fromFilm("build/anim.json");
   const animMeta = json("build/.anim-meta.json");
-  const animFresh = existsSync(animPath) && (
-    statSync(animPath).mtimeMs >= statSync(fromFilm("film.json")).mtimeMs ||
-    (animMeta?.filmSceneHash && animMeta.filmSceneHash === filmSceneHash(film))
-  );
+  const toyMtime = film.toy && existsSync(fromFilm(film.toy)) ? statSync(fromFilm(film.toy)).mtimeMs : 0;
+  const animFresh = existsSync(animPath)
+    && statSync(animPath).mtimeMs >= toyMtime
+    && (
+      statSync(animPath).mtimeMs >= statSync(fromFilm("film.json")).mtimeMs
+      || (animMeta?.filmSceneHash && animMeta.filmSceneHash === filmSceneHash(film))
+    );
   if (animFresh) {
     const motion = JSON.parse(readFileSync(animPath, "utf8"));
     const { contacts, height } = clearance(motion, { file: (p) => fromFilm(p) });
@@ -330,7 +353,7 @@ if (past("toy") && toy && film.profile) {
         if (c.cramped) say("warn", `plaque text touches or crowds side border: ${c.name} (${c.image})`, "build segmented metric plaques with stagekit.plaque() so canvas width auto-expands with generous left/right padding");
       }
     }
-  } else if (past("toy") && film.profile) say("warn", "the motion is older than film.json: whether the toy goes through anything is not checked", "run.mjs anim");
+  } else if (past("toy") && film.profile) say("warn", "the motion is older than film.json or toy.json: whether the toy goes through anything is not checked", "run.mjs anim");
 }
 
 // ── before the full render: what the storyboard page found, and the pacing ─

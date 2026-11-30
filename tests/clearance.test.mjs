@@ -2503,3 +2503,18 @@ test("v0.8.24: tinyShowcaseCards, cardCoversBackdropProp, and prism radius alias
   const bounds = restBounds([{ name: "hat_gem", shape: "prism", sides: 3, radius: 0.03, depth: 0.01 }], [{ p: [0, 0.1, 0], q: QID, s: [1, 1, 1] }]);
   assert.ok(Number.isFinite(bounds.lo[0]) && bounds.hi[0] >= 0.029, `expected finite prism radius bounds, got ${JSON.stringify(bounds)}`);
 });
+
+test("v0.8.25: lettering.facing auto-swaps (atPos, cameraSample) and validates finite coordinates", async () => {
+  const { facing } = await import("../skills/creator-toy-intro/engine/lib/lettering.js");
+  const camSample = { pos: [0.0, 0.25, 1.02], tr: { p: [0.0, 0.25, 1.02] } };
+  const starPos = [0.09, 0.052, -0.06];
+
+  const qNormal = facing(camSample, starPos);
+  const qSwapped = facing(starPos, camSample);
+  assert.equal(qNormal.length, 4);
+  assert.ok(qNormal.every(Number.isFinite));
+  for (let k = 0; k < 4; k++) {
+    assert.ok(Math.abs(qNormal[k] - qSwapped[k]) < 1e-9, `expected swapped camera object to match normal facing quaternion at [${k}]`);
+  }
+  assert.throws(() => facing([0, 0, 1], { bad: true }), /camera eye position/);
+});

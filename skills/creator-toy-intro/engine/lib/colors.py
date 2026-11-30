@@ -234,7 +234,122 @@ def film_colours(film):
                                   "doubleBorder": p_issues["doubleBorder"]})
             except Exception:
                 continue
-    return {"stage": STAGE, "toy": toy_rows, "text": text_rows, "confetti": conf_rows, "cards": card_rows}
+    mono_mismatch = monochrome_avatar_mismatch(film)
+    return {"stage": STAGE, "toy": toy_rows, "text": text_rows, "confetti": conf_rows, "cards": card_rows, "monochromeMismatch": mono_mismatch}
+
+
+def monochrome_avatar_mismatch(film):
+    """Detect when a creator's confirmed character drawing/avatar is black-and-white / monochrome greyscale
+    (`p95` OKLab chroma < 0.032), yet >= 5% of the built 3D toy was given chromatic colour (`chroma >= 0.048`)
+    without `film.json` `"colorizeToy": true` (a user, of a colourised line-art chibi: '點解公仔唔係黑白色既？')."""
+    film = Path(film)
+    try:
+        F = json.loads((film / "film.json").read_text())
+    except Exception:
+        return None
+    if F.get("colorizeToy") is True:
+        return None
+    toy_from = [p for p in (F.get("toyFrom") or []) if isinstance(p, str) and (film / p).is_file()]
+    av_rel = (F.get("profile") or {}).get("avatar")
+    ref_rel = av_rel if (isinstance(av_rel, str) and (film / av_rel).is_file() and (not toy_from or av_rel in toy_from)) else (toy_from[0] if toy_from else None)
+    if not ref_rel:
+        return None
+    try:
+        from PIL import Image
+        im = Image.open(film / ref_rel).convert("RGBA")
+        im.thumbnail((256, 256))
+        arr = np.asarray(im, dtype=float) / 255.0
+        px = arr[..., :3][arr[..., 3] > 0.5]
+        if len(px) < 16:
+            return None
+        lab = oklab(px)
+        av_chroma = float(np.percentile(np.hypot(lab[:, 1], lab[:, 2]), 95))
+    except Exception:
+        return None
+    if av_chroma >= 0.032:
+        return None
+
+    toy_path = film / F.get("toy", "toy.json")
+    if not toy_path.is_file():
+        return None
+    try:
+        toy = json.loads(toy_path.read_text())
+    except Exception:
+        return None
+    palette = dict(toy.get("colors") or {})
+    total_area = 0.0
+    colored_area = 0.0
+    worst = None  # (chroma * area, part_name, hex, chroma)
+
+    def _srgb_from_lin(lin_arr):
+        lin_c = np.clip(lin_arr, 0.0, 1.0)
+        return np.where(lin_c <= 0.0031308, lin_c * 12.92, 1.055 * np.power(lin_c, 1.0 / 2.4) - 0.055)
+
+    for p in toy.get("parts") or []:
+        pname = p.get("name", "part")
+        if p.get("shape") == "mesh" and isinstance(p.get("file"), str) and (film / p["file"]).is_file():
+            try:
+                m = np.load(film / p["file"])
+                v, f, col = m["verts"], m["faces"], m["color"][:, :3]
+                tri_a = 0.5 * np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1)
+                p_area = float(tri_a.sum())
+                if p_area <= 1e-12:
+                    continue
+                total_area += p_area
+                tri_lin = col[f].mean(axis=1)
+                tri_srgb = _srgb_from_lin(tri_lin)
+                tri_lab = oklab(tri_srgb)
+                tri_ch = np.hypot(tri_lab[:, 1], tri_lab[:, 2])
+                c_mask = tri_ch >= 0.048
+                if c_mask.any():
+                    c_area = float(tri_a[c_mask].sum())
+                    colored_area += c_area
+                    mean_srgb = np.average(tri_srgb[c_mask], axis=0, weights=tri_a[c_mask])
+                    mean_ch = float(np.average(tri_ch[c_mask], weights=tri_a[c_mask]))
+                    score = mean_ch * c_area
+                    if worst is None or score > worst[0]:
+                        worst = (score, pname, hexof(mean_srgb), mean_ch)
+            except Exception:
+                continue
+            continue
+
+        pa = part_area(p)
+        if pa <= 1e-12:
+            continue
+        total_area += pa
+        base_hex = palette.get(p.get("mat"))
+        part_colored = 0.0
+        if isinstance(base_hex, str) and base_hex.startswith("#") and len(base_hex) == 7:
+            blab = oklab(np.array([rgb(base_hex)]))[0]
+            bch = float(math.hypot(blab[1], blab[2]))
+            if bch >= 0.048:
+                part_colored = pa
+                if worst is None or bch * pa > worst[0]:
+                    worst = (bch * pa, pname, base_hex.upper(), bch)
+        for layer in p.get("paint") or []:
+            lhex = palette.get((layer or {}).get("mat"))
+            if isinstance(lhex, str) and lhex.startswith("#") and len(lhex) == 7:
+                llab = oklab(np.array([rgb(lhex)]))[0]
+                lch = float(math.hypot(llab[1], llab[2]))
+                if lch >= 0.048:
+                    la = max(part_colored, 0.25 * pa)
+                    part_colored = la
+                    if worst is None or lch * la > worst[0]:
+                        worst = (lch * la, pname, lhex.upper(), lch)
+        colored_area += part_colored
+
+    if total_area <= 1e-12:
+        return None
+    share = colored_area / total_area
+    if share < 0.05 or worst is None:
+        return None
+    return {
+        "avatar": ref_rel,
+        "avatarChroma": round(av_chroma, 4),
+        "coloredShare": round(share, 3),
+        "part": worst[1],
+        "hex": worst[2],
+    }
 
 
 def plaque_border_issues(im, has_frame=False):
