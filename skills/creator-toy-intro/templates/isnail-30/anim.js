@@ -628,8 +628,10 @@ export function signature(o, t, t0, g) {
     if (SIG.side === "R") o.aimR = aim; else o.aimL = aim;
     return;
   }
-  const k = smooth(g), w = (SIG_LIFT < 2.2 ? 0.25 : 0.35) * Math.sin((t - t0) * TAU * 2.5);
-  o.armL = [SIG_FWD * k, 0, lerp(o.armL[2], SIG_LIFT + w, k)];
+  const amp = SIG_LIFT < 2.2 ? 0.22 : 0.35;
+  const base = SIG_LIFT < 2.2 ? Math.max(1.35, SIG_LIFT - amp) : SIG_LIFT;
+  const k = smooth(g), w = amp * Math.sin((t - t0) * TAU * 2.5);
+  o.armL = [SIG_FWD * k, 0, lerp(o.armL[2], base + w, k)];
 }
 export function mascotParts(t) {
   const { hero, o } = mascotAt(t);

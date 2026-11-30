@@ -736,6 +736,21 @@ def bed(bus, changes, dur, xf=0.8):
             bus.add(p * fade, start, pan=pan)
 
 
+def room(x, size=0.5, mix=0.2, *, wet=None, sr=None, **kw):
+    """Stereo Schroeder/FDN room reverb on buffer x (accepts `wet=` alias and ignores accidental `sr` positional arg)."""
+    import sys as _sys
+    from pathlib import Path as _Path
+    _lemo = str(_Path(__file__).resolve().parent.parent / "vendor" / "lemo")
+    if _lemo not in _sys.path:
+        _sys.path.insert(0, _lemo)
+    import sampler as _sampler
+    if isinstance(size, (int, float, np.integer, np.floating)) and size > 4.0:
+        size = 0.5
+    if wet is not None:
+        mix = wet
+    return _sampler.room(x, size=float(size), mix=float(mix), **kw)
+
+
 def loudnorm(path, lufs=-13, tp=-1.5):
     """A WAV to lufs integrated and tp true peak in one linear gain (ffmpeg's loudnorm,
     measured first, then applied). Returns the loudness it measured."""

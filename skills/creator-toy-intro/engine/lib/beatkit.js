@@ -206,11 +206,12 @@ export function cheer(o, g, g0, g1) {
 const held = (g, g0, g1, edge = 0.18) => smooth(seg(g, g0, g0 + edge)) * (1 - smooth(seg(g, g1 - edge, g1)));
 // one arm up, waving ("L" its left, "R" its right)
 export function wave(o, g, g0, g1, side = "L") {
-  const k = held(g, g0, g1), w = (ARM_MAX < 2.2 ? 0.25 : 0.35) * Math.sin((g - g0) * TAU * 2.5);
-  const base = lift(2.3);
+  const amp = ARM_MAX < 2.2 ? 0.22 : 0.35;
+  const k = held(g, g0, g1), w = amp * Math.sin((g - g0) * TAU * 2.5);
+  const base = ARM_MAX < 2.2 ? Math.max(1.35, lift(2.3) - amp) : lift(2.3);
   if (side === "L") o.armL = [cheerForward * k, 0, lerp(o.armL[2], base + w, k)];
   else o.armR = [cheerForward * k, 0, lerp(o.armR[2], -base - w, k)];
-  o.head = [o.head[0], o.head[1], o.head[2] + 0.12 * k * (side === "L" ? -1 : 1)];
+  o.head = [o.head[0], o.head[1], o.head[2] + (ARM_MAX < 2.2 ? 0.05 : 0.12) * k * (side === "L" ? -1 : 1)];
   return o;
 }
 // nods `times` times: yes, thanks, agreed

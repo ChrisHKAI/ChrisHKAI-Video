@@ -33,8 +33,11 @@ seconds), places every object at every frame and tests points on each of the
 toy's parts against every solid: the walls and their pieces, the counter,
 the lettering, the end card's labels and prop, a beat's own objects. It
 writes `build/clearance.json`. Each line is a moment:
-- ✗ (`into`): a good share of the toy (15% or more), or deeper than a
-  quarter of its height. The viewer sees it go through: fix it.
+- ✗ (`into`): a good share of the toy (15% or more), deeper than a
+  quarter of its height, or the toy's own hand/forearm piercing deep (`>= 8.5 mm`)
+  into `hero_head` (`heroSelfClashes`—for example when `"signature": { "move":
+  "glasses" }` is left on a toy without glasses). The viewer sees it go through:
+  fix it.
 - ! (`touch`): a hand, an ear or a heel a few mm in. The eye forgives it
   in motion; look at a preview of that moment if it lasts.
 
@@ -70,8 +73,9 @@ and start the render with `-- --force`.
 `clearance.mjs`, `check.mjs`, and `storyboard` also test all box props
 (`box`, `roundBox`, `wallSlab`) and picture cards (`uiBox`) against every other
 group across `build/anim.json` using oriented bounding-box SAT overlap
-(`solidClashes` / `describeClashes`). Same-group parts (such as the four rails
-and stiles of one gate door, or a mounted phone screen on its phone body) and
+(`solidClashes` / `describeClashes`). Same-group parts (either sharing the same
+`<prefix>_` token or carrying the same explicit `group: "<name>"` field on
+`add({ name, group, … })`, such as `t1`, `t2`, and `t_col` on one tower) and
 static rigid prop assemblies are skipped; any moving door, prop, or picture card
 that pierces (`>= 8 mm`) or embeds (`>= 12 mm`) into another group is flagged as
 a clash and blocks `--render`.
@@ -132,7 +136,10 @@ When fixing a prop or card clash:
   viewfinder bars/glyphs slice across an upright picture card (`frameSlicesCard`
   exempts flat floor-lying mats and actively sweeping transition wipe bars) or
   when a foreground tabletop prop (such as a mug handle or laptop lid) blocks
-  part of an upright card or wide readout plaque on camera (`propBlocksCard`),
+  part of an upright card or wide readout plaque on camera (`propBlocksCard`;
+  miniature prop screens marked `decor: true` and translucent `glow`/`bubble`
+  shockwave rings are automatically exempted from showcase-card slice/block/size
+  warnings while still checked for coplanar Z-fighting),
   warns when a settled end-card toy or prop stands in front of torn-paper labels
   because `makeProp` omitted `path[0]` (`ctaPropBlocksLabels`), warns when a
   grounded end-card plinth base lifts off the floor during a celebration hop

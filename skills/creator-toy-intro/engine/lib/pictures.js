@@ -32,54 +32,71 @@ export const pictureFiles = (dir) => readdirSync(fromFilm(dir)).filter((f) => /\
 // a card's face turned to the camera, as the page's panels are (beats/page-stand.js)
 const UPRIGHT = qAxis([1, 0, 0], Math.PI / 2);
 // an alpha-cutout RGBA PNG (an icon, a badge, a transparent layer) standing vertical and facing +z, with the same
-// .geo / .mat / .at(p, q, k) interface as picture() so transparent outsides never render as black rectangles
-export function cutout(file, w) {
+// .geo / .mat / .at(p, q, k) + .declare / .put / .standY interface as picture() and framedPicture()
+export function cutout(file, w, { decor = false, group } = {}) {
   const [W, H] = imageSize(file);
   const h = (w * H) / W;
+  const geo = { type: "plane", w, h };
+  const mat = { type: "sticker", image: file };
+  const at = (p, q = qId(), k = 1) => trs(p, q, Math.max(1e-4, k));
   return {
-    file, w, h, t: 0.001,
-    geo: { type: "plane", w, h },
-    mat: { type: "sticker", image: file },
-    at: (p, q = qId(), k = 1) => trs(p, q, Math.max(1e-4, k)),
+    file, w, h, t: 0.001, geo, mat, at,
+    standY: (stageY = 0, gap = 0.003) => +(stageY + gap + h / 2).toFixed(6),
+    declare(add, name = "cut") {
+      return add({ name, geo, mat, anim: true, ...(decor ? { decor: true } : {}), ...(group ? { group } : {}) });
+    },
+    put(put, name, p, q = qId(), k = 1) {
+      put(name, k <= 0.01 ? trs([p[0], p[1], p[2]], qId(), 1e-4) : at(p, q, k));
+    },
   };
 }
-// file: a picture in the film; w: the card's width (m). Declare it with its geo and mat, place it with at(p, q, k):
-// centred at p (world), turned by q (qId() faces the camera's +z), k its size (0 hides it).
+// file: a picture in the film; w: the card's width (m). Declare it with its geo and mat (or .declare(add, name)),
+// place it with at(p, q, k) or .put(put, name, p, q, k): centred at p (world), turned by q (qId() faces the camera's +z),
+// k its size (0 hides it). decor: true marks miniature prop/device screens so showcase-card slice/block checks skip them.
 // movie: a film (mp4) on the card instead, file its first frame (for the size): it plays its frames from the film's
 // frame start, round and round (or holds its final frame when cyclic is false). cutout: true delegates to cutout().
 // antiglare: true damps white-background web/article screenshots below finish.py's 0.85 bloom ceiling so body copy stays crisp.
-export function picture(file, w, { thickness = 0.002, movie, frames, start = 1, cyclic = true, cutout: isCutout = false, antiglare = false, emission } = {}) {
-  if (isCutout) return cutout(file, w);
+export function picture(file, w, { thickness = 0.002, movie, frames, start = 1, cyclic = true, cutout: isCutout = false, antiglare = false, emission, decor = false, group } = {}) {
+  if (isCutout) return cutout(file, w, { decor, group });
   const [W, H] = imageSize(file);
+  const h = (w * H) / W;
   const s = w / (W * 0.001); // built at a millimetre a pixel, then scaled to w
   const glareExtras = antiglare
     ? { emission: emission ?? 0.78, coat: 0.06, rough: 0.62, sampled: false }
     : (emission !== undefined ? { emission } : {});
+  const geo = { type: "uiBox", rect: [-W / 2, -H / 2, W, H], uvRect: [0, 0, W, H], img: { image: file, w: W, h: H }, thickness: thickness / s, unitScale: +s.toFixed(6) };
+  const mat = movie
+    ? { type: "ui", image: file, movie, frames, start, ...(cyclic === false ? { cyclic: false } : {}), ...glareExtras }
+    : { type: "ui", image: file, ...glareExtras };
+  const at = (p, q = qId(), k = 1) => trs(p, qMul(q, UPRIGHT), Math.max(1e-4, s * k));
   return {
-    file, w, h: (w * H) / W, t: thickness,
-    geo: { type: "uiBox", rect: [-W / 2, -H / 2, W, H], uvRect: [0, 0, W, H], img: { image: file, w: W, h: H }, thickness: thickness / s, unitScale: +s.toFixed(6) },
-    mat: movie
-      ? { type: "ui", image: file, movie, frames, start, ...(cyclic === false ? { cyclic: false } : {}), ...glareExtras }
-      : { type: "ui", image: file, ...glareExtras },
-    at: (p, q = qId(), k = 1) => trs(p, qMul(q, UPRIGHT), Math.max(1e-4, s * k)),
+    file, w, h, t: thickness, geo, mat, at,
+    standY: (stageY = 0, gap = 0.003) => +(stageY + gap + h / 2).toFixed(6),
+    declare(add, name = "pic") {
+      return add({ name, geo, mat, anim: true, ...(decor ? { decor: true } : {}), ...(group ? { group } : {}) });
+    },
+    put(put, name, p, q = qId(), k = 1) {
+      put(name, k <= 0.01 ? at(p, qId(), 0) : at(p, q, k));
+    },
   };
 }
 
 // a picture card paired with an auto-sized 4-sided 3D bezel matching the image's exact aspect ratio (never crops top/bottom
 // or leaves side rails too short, and exposes standY(stageY) so its bottom bezel sits cleanly above the plinth/floor)
-export function framedPicture(file, w, { border = 0.006, frameDepth = 0.006, radius = 0.005, frameColor = "#586E94", frameEmit = 0.16, frameRough = 0.28, frameMat = null, ...picOpts } = {}) {
-  const pic = picture(file, w, picOpts);
+export function framedPicture(file, w, { border = 0.006, frameDepth = 0.006, radius = 0.005, frameColor = "#586E94", frameEmit = 0.16, frameRough = 0.28, frameMat = null, decor = false, group, ...picOpts } = {}) {
+  const pic = picture(file, w, { decor, group, ...picOpts });
   const frameSize = [+(pic.w + border * 2).toFixed(6), +(pic.h + border * 2).toFixed(6), frameDepth];
   const backDist = +(frameDepth / 2 + pic.t / 2 + 0.0006).toFixed(6);
   const mat = frameMat ?? { type: "type", color: frameColor, emit: frameEmit, rough: frameRough };
+  const extra = { ...(decor ? { decor: true } : {}), ...(group ? { group } : {}) };
   return {
     file, w: pic.w, h: pic.h, border, frameSize, pic,
     frameGeo: { type: "roundBox", size: frameSize, radius },
     frameMat: mat,
     standY: (stageY = 0, gap = 0.003) => +(stageY + gap + frameSize[1] / 2).toFixed(6),
     declare(add, prefix = "fpic") {
-      add({ name: `${prefix}_frame`, geo: { type: "roundBox", size: frameSize, radius }, mat, anim: true });
-      add({ name: `${prefix}_pic`, geo: pic.geo, mat: pic.mat, anim: true });
+      add({ name: `${prefix}_frame`, geo: { type: "roundBox", size: frameSize, radius }, mat, anim: true, ...extra });
+      add({ name: `${prefix}_pic`, geo: pic.geo, mat: pic.mat, anim: true, ...extra });
     },
     put(put, prefix, p, q = qId(), k = 1) {
       if (k <= 0.01) {
@@ -131,9 +148,11 @@ export function screenPicture(file, w, {
   offRough = 0.42,
   offMat = null,
   antiglare = true,
+  decor = false,
+  group,
   ...picOpts
 } = {}) {
-  const pic = picture(file, w, { thickness: 0.001, antiglare, ...picOpts });
+  const pic = picture(file, w, { thickness: 0.001, antiglare, decor, group, ...picOpts });
   const lidSize = [+(pic.w + border * 2).toFixed(6), +(pic.h + border * 2).toFixed(6), lidDepth];
   const offSize = [+(pic.w + innerRim * 2).toFixed(6), +(pic.h + innerRim * 2).toFixed(6), 0.001];
   const lidCy = +(lidSize[1] / 2).toFixed(6);
@@ -141,13 +160,14 @@ export function screenPicture(file, w, {
   const zPic = +(lidDepth / 2 + 0.0023).toFixed(6);
   const lMat = lidMat ?? { type: "type", color: lidColor, emit: 0.0, rough: lidRough };
   const oMat = offMat ?? { type: "type", color: offColor, emit: 0.0, rough: offRough };
+  const extra = { ...(decor ? { decor: true } : {}), ...(group ? { group } : {}) };
   return {
     file, w: pic.w, h: pic.h, border, lidSize, offSize, lidCy, zOff, zPic, pic,
     standY: (stageY = 0, gap = 0.003) => +(stageY + gap + lidSize[1] / 2).toFixed(6),
     declare(add, prefix = "scr") {
-      add({ name: `${prefix}_lid`, geo: { type: "roundBox", size: lidSize, radius: lidRadius }, mat: lMat, anim: true });
-      add({ name: `${prefix}_off`, geo: { type: "roundBox", size: offSize, radius: 0.0003 }, mat: oMat, anim: true });
-      add({ name: `${prefix}_pic`, geo: pic.geo, mat: pic.mat, anim: true });
+      add({ name: `${prefix}_lid`, geo: { type: "roundBox", size: lidSize, radius: lidRadius }, mat: lMat, anim: true, ...extra });
+      add({ name: `${prefix}_off`, geo: { type: "roundBox", size: offSize, radius: 0.0003 }, mat: oMat, anim: true, ...extra });
+      add({ name: `${prefix}_pic`, geo: pic.geo, mat: pic.mat, anim: true, ...extra });
     },
     put(put, prefix, p, q = qId(), k = 1, { lit = 1 } = {}) {
       if (k <= 0.01) {

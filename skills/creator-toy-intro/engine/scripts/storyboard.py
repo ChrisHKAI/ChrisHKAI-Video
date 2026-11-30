@@ -357,6 +357,13 @@ if CL.exists() and (FILM / "build/anim.json").exists() and CL.stat().st_mtime >=
     if "labels" in cl_data:
         lbs = cl_data["labels"]
         checks += [(False, W["c_labelclip"].format(a=f"{m['from']:.1f}", b=f"{m['to']:.1f}", x=m["a"], y=m["b"], d=round(m["depth"] * 1000))) for m in lbs] or [(True, W["c_labelclear"])]
+    for m in cl_data.get("selfClashes") or []:
+        msg = {
+            "zh-Hant": f"{m['from']:.1f}–{m['to']:.1f} 秒公仔手部穿入自己頭部（最深 {round(m['depth'] * 1000)} mm）：如角色冇戴眼鏡請將 toy.json signature 改為 wave，或將手部目標移出臉外",
+            "zh-Hans": f"{m['from']:.1f}–{m['to']:.1f} 秒公仔手部穿进自己头部（最深 {round(m['depth'] * 1000)} mm）：若角色不戴眼镜请把 toy.json signature 改为 wave，或把抬手目标移出脸外",
+            "en": f"{m['from']:.1f}–{m['to']:.1f} s: {m['part']} pierces into {m['head']} ({round(m['depth'] * 1000)} mm deep): use signature move \"wave\" on non-glasses toys or move the aim target clear of the head",
+        }[LANG if LANG in ("zh-Hant", "zh-Hans", "en") else "zh-Hant"]
+        checks.append((False, msg))
     for m in cl_data.get("coplanar") or []:
         msg = {
             "zh-Hant": f"{m['from']:.1f}–{m['to']:.1f} 秒畫面卡「{m['card']}」同背板「{m['solid']}」貼埋同一平面，渲染會切走半邊畫面：將畫面卡移前 1 mm 以上，或者改用 kit.screenPicture()",

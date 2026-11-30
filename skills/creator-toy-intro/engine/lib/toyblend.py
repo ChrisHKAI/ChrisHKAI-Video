@@ -110,17 +110,25 @@ def tube_mesh(name, pts, radii, ring=20, per_seg=10, cap=8):
     return me
 
 
-def prism_mesh(name, sides, r, depth, bevel):
-    """A rounded n-sided pillow (a corner up), its faces at z = ±depth/2."""
+def prism_mesh(name, sides, r, depth, bevel, axis="z"):
+    """A rounded n-sided pillow (a corner up), extruded along local `z` (`±depth/2`, default) or upright along `y` (`axis="y"`)."""
     bm = bmesh.new()
-    vs = [bm.verts.new((r * math.sin(2 * math.pi * i / sides), r * math.cos(2 * math.pi * i / sides), -depth / 2)) for i in range(sides)]
+    up_y = str(axis).lower() == "y"
+    if up_y:
+        vs = [bm.verts.new((r * math.sin(2 * math.pi * i / sides), -depth / 2, r * math.cos(2 * math.pi * i / sides))) for i in range(sides)]
+    else:
+        vs = [bm.verts.new((r * math.sin(2 * math.pi * i / sides), r * math.cos(2 * math.pi * i / sides), -depth / 2)) for i in range(sides)]
     f = bm.faces.new(vs)
     ext = bmesh.ops.extrude_face_region(bm, geom=[f])
     for v in ext["geom"]:
         if isinstance(v, bmesh.types.BMVert):
-            v.co.z += depth
+            if up_y:
+                v.co.y += depth
+            else:
+                v.co.z += depth
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    bmesh.ops.bevel(bm, geom=list(bm.edges), offset=bevel, segments=8, profile=0.5, affect="EDGES")
+    if bevel > 0:
+        bmesh.ops.bevel(bm, geom=list(bm.edges), offset=min(bevel, max(1e-6, min(r, depth / 2) - 1e-6)), segments=8, profile=0.5, affect="EDGES", clamp_overlap=True)
     me = bpy.data.meshes.new(name)
     bm.to_mesh(me)
     bm.free()
@@ -265,7 +273,7 @@ def part_mesh(name, g, root):
         r = g.get("r", g.get("radius"))
         if r is None:
             raise KeyError(f'prism "{name}" needs "r" (or "radius")')
-        return prism_mesh(name, int(g.get("sides", 6)), float(r), float(g.get("depth", 0.01)), float(g.get("bevel", 0.002)))
+        return prism_mesh(name, int(g.get("sides", 6)), float(r), float(g.get("depth", 0.01)), float(g.get("bevel", 0.002)), g.get("axis", "z"))
     if t == "loop":
         return loop_mesh(name, g["pts"], g["radii"])
     if t == "plate":

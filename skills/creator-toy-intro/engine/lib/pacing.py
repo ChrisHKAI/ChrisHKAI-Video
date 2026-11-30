@@ -494,6 +494,145 @@ def post_lock_holds(anim, tl, max_tail=2.35):
     return out
 
 
+def post_reveal_holds(anim, tl, reads=None, max_tail=3.20):
+    """Custom showcase beat tails (> max_tail s) after the LAST card/plaque/headline arrival where neither a counter
+    locks nor the camera pushes in (> 14 cm) before the exit—catching 3.5 s mid-beat freezes that stay just under
+    `visual_holds`'s 4.5 s full-beat ceiling."""
+    rate = anim["fps"] * anim["sub"]
+    S = anim["samples"]
+    if S < 8:
+        return []
+    idx = np.arange(S)
+    tr_map = anim.get("tracks") or {}
+    cues = tl.get("cues") or []
+    beats = [s for s in tl.get("SEGMENTS") or [] if s.get("kind") == "beat"]
+    skip_re = re.compile(r"^beat\d+_(?:p_|back$|avatar$|cyc|bg|floor|bleed|wall$)")
+    cam_v = None
+    if "camera" in tr_map and len(tr_map["camera"]) >= 2:
+        ck = np.array(sorted(tr_map["camera"], key=lambda x: x[0]), dtype=float)
+        cam_v = np.stack([np.interp(idx, ck[:, 0], ck[:, j]) for j in range(1, 4)], axis=1)
+    out = []
+    for k, seg in enumerate(beats):
+        if seg.get("wide"):
+            continue
+        f0, f1 = float(seg["f0"]), float(seg["f1"])
+        if f1 - f0 < 5.2:
+            continue
+        pref = f"beat{k}_"
+        story_objs = []
+        for o in anim.get("objects") or []:
+            nm = o["name"]
+            if not nm.startswith(pref) or o.get("step") or nm not in tr_map or len(tr_map[nm]) < 2 or skip_re.match(nm):
+                continue
+            geo_t = (o.get("geo") or {}).get("type")
+            mat_t = (o.get("mat") or {}).get("type")
+            if o.get("letter") or nm.endswith("_plate") or geo_t == "uiBox" or mat_t in ("ui", "sticker", "card2d"):
+                story_objs.append(nm)
+        if not story_objs:
+            continue
+        lo, hi = max(0, int(round((f0 + 0.45) * rate))), min(S, int(round((f1 - 0.50) * rate)))
+        if hi - lo < 6:
+            continue
+        rev_ts = []
+        for nm in story_objs:
+            keys = np.array(sorted(tr_map[nm], key=lambda x: x[0]), dtype=float)
+            v = np.stack([np.interp(idx[lo:hi], keys[:, 0], keys[:, j]) for j in range(1, keys.shape[1])], axis=1)
+            dv = np.abs(np.diff(v, axis=0))
+            pos_move = np.linalg.norm(dv[:, :3], axis=1) > (0.08 / rate)
+            sc_move = dv[:, 7:10].max(axis=1) > 0.02
+            sig = pos_move | sc_move
+            if sig.mean() > DRIFT or not sig.any():
+                continue
+            last_rel = int(np.flatnonzero(sig)[-1])
+            rev_ts.append((lo + last_rel) / rate)
+        if not rev_ts:
+            continue
+        last_rev = max(rev_ts)
+        end_guard = f1 - 0.35
+        if end_guard - last_rev <= max_tail + 1e-6:
+            continue
+        if any(c.get("kind") == "lock" and last_rev - 0.1 <= float(c["t"]) <= f1 for c in cues):
+            continue
+        if cam_v is not None:
+            clo = min(S - 1, max(0, int(round((last_rev + 0.25) * rate))))
+            chi = min(S, max(clo + 2, int(round(end_guard * rate))))
+            cv = cam_v[clo:chi]
+            if len(cv) >= 2 and (
+                float(np.linalg.norm(cv[-1] - cv[0])) > 0.14
+                or bool((np.linalg.norm(np.diff(cv, axis=0), axis=1) > (0.18 / rate)).any())
+            ):
+                continue
+        reading_tail = [
+            r for r in (reads or [])
+            if r["at"][0] >= last_rev - 0.45 and r["at"][1] >= end_guard - 0.25 and (end_guard - last_rev) <= need(r["text"]) + 0.75
+        ]
+        if not reading_tail:
+            out.append((round(last_rev, 2), round(f1, 2)))
+    return out
+
+
+def phantom_cues(anim, tl, starts=None, window=0.40):
+    """Punctuated impact/reveal cues (`boing`, `ding`, `slam`, `pop`) inside custom beats that fire during a visually
+    static hold—no stage object pop/slide, no counter lock, and no hero hop or gesture within ±window s."""
+    rate = anim["fps"] * anim["sub"]
+    S = anim["samples"]
+    if S < 6:
+        return []
+    idx = np.arange(S)
+    tr_map = anim.get("tracks") or {}
+    cues = tl.get("cues") or []
+    beats = [s for s in tl.get("SEGMENTS") or [] if s.get("kind") == "beat"]
+    if not beats or not cues:
+        return []
+    if starts is None:
+        starts, _ = motion(anim)
+    start_ts = [float(t) for t, _ in starts] + [float(c["t"]) for c in cues if c.get("kind") == "lock"]
+
+    hero_act = np.zeros(max(1, S - 1), dtype=bool)
+    if "hero" in tr_map and len(tr_map["hero"]) >= 2:
+        hk = np.array(sorted(tr_map["hero"], key=lambda x: x[0]), dtype=float)
+        hv = np.stack([np.interp(idx, hk[:, 0], hk[:, j]) for j in range(1, hk.shape[1])], axis=1)
+        hdv = np.abs(np.diff(hv, axis=0))
+        hero_act |= (hdv[:, 1] > (0.12 / rate)) | (np.hypot(hdv[:, 0], hdv[:, 2]) > (0.22 / rate)) | (hdv[:, 7:10].max(axis=1) > 0.025)
+    for nm, rows in tr_map.items():
+        if not re.match(r"^hero_(?:arm|hand|forearm|wrist|paw|leg)", nm) or len(rows) < 2:
+            continue
+        lk = np.array(sorted(rows, key=lambda x: x[0]), dtype=float)
+        lv = np.stack([np.interp(idx, lk[:, 0], lk[:, j]) for j in range(4, 8)], axis=1)
+        hero_act |= np.abs(np.diff(lv, axis=0)).max(axis=1) > 0.030
+
+    out = []
+    skip_part = re.compile(r"^beat\d+_(?:spark|confetti|flake|bit)")
+    win_s = max(2, int(round(window * rate)))
+    for k, seg in enumerate(beats):
+        f0, f1 = float(seg["f0"]), float(seg["f1"])
+        pref = f"beat{k}_"
+        beat_cues = [c for c in cues if c.get("kind") in ("boing", "ding", "slam", "pop") and f0 + 0.45 <= float(c["t"]) <= f1 - 0.45]
+        if not beat_cues:
+            continue
+        obj_act = np.zeros(max(1, S - 1), dtype=bool)
+        for nm, rows in tr_map.items():
+            if not nm.startswith(pref) or skip_part.match(nm) or len(rows) < 2:
+                continue
+            ok = np.array(sorted(rows, key=lambda x: x[0]), dtype=float)
+            ov = np.stack([np.interp(idx, ok[:, 0], ok[:, j]) for j in range(1, ok.shape[1])], axis=1)
+            odv = np.abs(np.diff(ov, axis=0))
+            sig = (np.linalg.norm(odv[:, :3], axis=1) > (0.07 / rate)) | (odv[:, 7:10].max(axis=1) > 0.02)
+            if sig.mean() <= DRIFT:
+                obj_act |= sig
+        for c in beat_cues:
+            ct = float(c["t"])
+            if any(abs(ct - st) <= window for st in start_ts):
+                continue
+            center = int(round(ct * rate))
+            a = max(0, center - win_s)
+            b = min(len(hero_act), center + win_s + 1)
+            if hero_act[a:b].any() or obj_act[a:b].any():
+                continue
+            out.append((round(ct, 2), str(c["kind"])))
+    return out
+
+
 def check(film):
     """Everything the page and the review report, for one film folder."""
     b = Path(film) / "build"
@@ -546,7 +685,7 @@ def check(film):
     unread = unread_lettering(anim, tl.get("SEGMENTS"), reads)
     # the toy as a speck, or out of the frame while it is meant to be in it; not in a segment where the work is the
     # hero and the toy stands small on purpose (film.json story.segments[i].wide: a wall of their 66 pictures)
-    small, shrunk, off = [], [], []
+    small, shrunk, cta_shrunk, off = [], [], [], []
     seen = toy_on_screen(film, anim)
     if seen is not None:
         share, on, shown = seen
@@ -564,6 +703,15 @@ def check(film):
                     med = float(np.median(share[lo:hi][on_seg]))
                     if SMALL <= med < SHRUNK:
                         shrunk.append((round(float(s["f0"]), 2), round(float(s["f1"]), 2), round(med, 3)))
+        if any(o.get("name") == "cta_floor" for o in anim.get("objects") or []) and dur >= 4.0:
+            clo = max(0, int((dur - 2.4) * rate))
+            chi = min(len(share), int((dur - 0.15) * rate))
+            if chi > clo and not wide[clo:chi].any():
+                on_cta = on[clo:chi]
+                if on_cta.sum() >= int(0.8 * rate):
+                    med_cta = float(np.median(share[clo:chi][on_cta]))
+                    if SMALL <= med_cta < 0.20:
+                        cta_shrunk.append((round(clo / rate, 2), round(float(dur), 2), round(med_cta, 3)))
         small = [(a, z, round(float(np.median(share[int(a * rate):int(z * rate)])), 3)) for a, z in stretches(on & (share < SMALL) & ~wide, rate)]
         off = stretches(shown & ~on, rate, 2 * LONG)
     # sound-effect dead air: stretches > 2.25 bars (or 4.5 s) with zero SFX cues in timeline.json
@@ -572,7 +720,11 @@ def check(film):
     cue_gaps = [(round(a, 2), round(z, 2)) for a, z in zip(cue_ts, cue_ts[1:]) if z - a > max_cue_gap + 1e-6]
     static_holds = visual_holds(anim, tl.get("SEGMENTS"), bar, reads)
     lock_holds = post_lock_holds(anim, tl)
+    reveal_holds = post_reveal_holds(anim, tl, reads)
+    phantoms = phantom_cues(anim, tl, starts)
 
-    return {"duration": dur, "bar": bar, "dead": dead, "cueGaps": cue_gaps, "staticHolds": static_holds, "postLockHolds": lock_holds, "alone": alone, "hook": hits[0] if hits else None,
-            "mid": mid[0] if mid else None, "reads": lines, "unread": unread, "cuts": cuts, "starts": len(starts), "small": small, "shrunk": shrunk, "off": off,
+    return {"duration": dur, "bar": bar, "dead": dead, "cueGaps": cue_gaps, "staticHolds": static_holds, "postLockHolds": lock_holds,
+            "postRevealHolds": reveal_holds, "phantomCues": phantoms, "alone": alone, "hook": hits[0] if hits else None,
+            "mid": mid[0] if mid else None, "reads": lines, "unread": unread, "cuts": cuts, "starts": len(starts),
+            "small": small, "shrunk": shrunk, "ctaShrunk": cta_shrunk, "off": off,
             "slant": slanted(anim, tl.get("SEGMENTS"))}

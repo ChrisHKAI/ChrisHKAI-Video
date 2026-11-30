@@ -15,7 +15,7 @@ import { film, FILM, fromFilm, fromSkill, TEMPLATE, fromTemplate, importTemplate
 import { findPython, toolEnv } from "../lib/tools.js";
 import { numberProvenanceIssues, resolveDirection } from "../lib/research.js";
 import { storyTestIssues } from "../lib/story-test.js";
-import { clearance, describe, solidClashes, describeClashes, labelOverlaps, describeLabelOverlaps, lineOverlaps, describeLineOverlaps, edgeCrops, describeEdgeCrops, sunkLetters, fastReveal, floatingSmallLetters, describeFloatingLetters, offStageHero, describeOffStageHero, offStageObjects, describeOffStageObjects, oversizedUiBoxes, describeOversizedUiBoxes, movieWraps, describeMovieWraps, cardScreenOverlaps, describeCardScreenOverlaps, heroFaceOcclusions, describeHeroFaceOcclusions, confettiOverText, describeConfettiOverText, lineBackdropClashes, describeLineBackdropClashes, propCoversToyBody, describePropCoversToyBody, heroStreaksOverText, describeHeroStreaksOverText, edgeOnCards, describeEdgeOnCards, pedestalSideClashes, describePedestalSideClashes, cardBezelMismatches, describeCardBezelMismatches, frameSlicesCard, describeFrameSlicesCard, sparksOverHeroFace, describeSparksOverHeroFace, plaqueInControlsZone, describePlaqueInControlsZone, preCutHeroGap, describePreCutHeroGap, propBlocksCard, describePropBlocksCard, floatingCtaBase, describeFloatingCtaBase, ctaPropBlocksLabels, describeCtaPropBlocksLabels, emptyCutFrames, describeEmptyCutFrames, coplanarCards, describeCoplanarCards, buriedCompoundCores, describeBuriedCompoundCores, lingeringPainHeadlines, describeLingeringPainHeadlines, flashCards, describeFlashCards, tinyShowcaseCards, describeTinyShowcaseCards, cardCoversBackdropProp, describeCardCoversBackdropProp } from "../lib/clearance.js";
+import { clearance, describe, solidClashes, describeClashes, labelOverlaps, describeLabelOverlaps, lineOverlaps, describeLineOverlaps, edgeCrops, describeEdgeCrops, sunkLetters, fastReveal, floatingSmallLetters, describeFloatingLetters, offStageHero, describeOffStageHero, offStageObjects, describeOffStageObjects, oversizedUiBoxes, describeOversizedUiBoxes, movieWraps, describeMovieWraps, cardScreenOverlaps, describeCardScreenOverlaps, heroFaceOcclusions, describeHeroFaceOcclusions, confettiOverText, describeConfettiOverText, lineBackdropClashes, describeLineBackdropClashes, propCoversToyBody, describePropCoversToyBody, heroStreaksOverText, describeHeroStreaksOverText, edgeOnCards, describeEdgeOnCards, pedestalSideClashes, describePedestalSideClashes, cardBezelMismatches, describeCardBezelMismatches, frameSlicesCard, describeFrameSlicesCard, sparksOverHeroFace, describeSparksOverHeroFace, plaqueInControlsZone, describePlaqueInControlsZone, preCutHeroGap, describePreCutHeroGap, propBlocksCard, describePropBlocksCard, floatingCtaBase, describeFloatingCtaBase, ctaPropBlocksLabels, describeCtaPropBlocksLabels, emptyCutFrames, describeEmptyCutFrames, coplanarCards, describeCoplanarCards, buriedCompoundCores, describeBuriedCompoundCores, lingeringPainHeadlines, describeLingeringPainHeadlines, flashCards, describeFlashCards, tinyShowcaseCards, describeTinyShowcaseCards, cardCoversBackdropProp, describeCardCoversBackdropProp, heroSelfClashes, describeHeroSelfClashes } from "../lib/clearance.js";
 
 const canonical = (v) => Array.isArray(v) ? v.map(canonical) : (v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])])) : v);
 const filmSceneHash = (f) => { const { step: _step, ...rest } = f ?? {}; return createHash("sha256").update(JSON.stringify(canonical(rest))).digest("hex"); };
@@ -55,6 +55,13 @@ if (!toy) {
     if (p.mat && !["paint", "shine"].includes(p.mat) && toy.colors && !toy.colors[p.mat]) say("bad", `toy part "${p.name}" is coloured "${p.mat}", which toy.json "colors" does not define`, `add "${p.mat}": "#rrggbb" to "colors"`);
   }
   say("ok", `the toy: ${(toy.parts ?? []).length} parts on ${Object.keys(J).length} joints (${Object.keys(J).join(", ")})`);
+  if (toy.signature?.move === "glasses") {
+    if (!Array.isArray(toy.signature.at) || toy.signature.at.length !== 3) {
+      say("bad", 'toy.json signature move "glasses" needs "at": [x, y, z] in mm', 'set "signature": { "move": "wave" } when the toy has no glasses, or pass the glasses hinge [x, y, z]');
+    } else if (!(toy.parts ?? []).some((p) => /glass|lens|spec|frame|visor|goggle|monocle|shade/i.test(p.name ?? ""))) {
+      say("warn", 'toy.json signature move is "glasses", but the toy has no glasses/lens/visor part', 'use { "move": "wave" } unless the character wears glasses—aiming at face coordinates without glasses pushes the hand into the cheek');
+    }
+  }
   // in one piece? (the look-dev checks it: engine/lib/toyparts.py)
   const tp = fromFilm("build/toy-parts.json");
   if (existsSync(tp) && statSync(tp).mtimeMs >= statSync(fromFilm(film.toy)).mtimeMs) {
@@ -203,11 +210,24 @@ if (past("toy") && toy && film.profile) {
       }
     }
     // every picture, movie, geometry spec and material the scene opens
+    const toyColors = {
+      white: "#F3F1EC",
+      black: "#141416",
+      ...(toy.colors ?? {}),
+      ...(film.cta?.prop?.colors ?? {}),
+      ...(film.cta?.prop?.bodyColor ? { snail: film.cta.prop.bodyColor } : {}),
+    };
     for (const o of objects) {
       const g = o.geo, m = o.mat;
       if (g?.type === "prism" && g.r == null && g.radius == null) say("bad", `object "${o.name}" (prism) needs "r" (or "radius")`, 'pass { type: "prism", sides: 6, r: 0.03, depth: 0.01 }');
-      if (m?.type === "type" && m.color == null) say("bad", `object "${o.name}" (type material) needs "color"`, 'pass { type: "type", color: [r, g, b], emit: 0 }');
+      if (m?.type === "type" && m.color == null) say("bad", `object "${o.name}" (type material) needs "color"`, 'pass { type: "type", color: "#F4EFE6", emit: 0 }');
+      if (m?.type === "paper" && m.color == null) say("bad", `object "${o.name}" (paper material) needs "color"`, 'pass { type: "paper", color: "#1A2230" }');
+      if (m?.type === "glow" && m.color == null) say("bad", `object "${o.name}" (glow material) needs "color"`, 'pass { type: "glow", color: "#FFE89A", strength: 1.2 }');
       if (m?.type === "screen" && !m.image) say("bad", `object "${o.name}" (screen material) needs "image"`, 'pass { type: "screen", image: "assets/...", strength: 1 }');
+      if (["ui", "sticker", "beam", "card2d"].includes(m?.type) && !m.image && !m.movie) say("bad", `object "${o.name}" (${m.type} material) needs "image"`, `pass { type: "${m.type}", image: "assets/..." }`);
+      if (m?.type === "toy" && m.key !== "paint" && (!m.key || !toyColors[m.key])) {
+        say("bad", `object "${o.name}" uses toy colour "${m.key ?? ""}", which neither toy.json "colors" nor film.json "cta.prop.colors" defines`, `add "${m.key || "body"}": "#rrggbb" to cta.prop.colors or toy.json colors`);
+      }
     }
     const images = new Set(objects.flatMap((o) => [o.mat?.image, o.mat?.movie, o.geo?.img?.image]).filter(Boolean));
     if (objects.some((o) => o.mat?.type === "cover")) ["assets/cover-wall.png", "assets/cover-full.png"].forEach((p) => images.add(p));
@@ -270,8 +290,10 @@ if (past("toy") && toy && film.profile) {
     // letters that come one by one, faster than they read as they come
     for (const m of fastReveal(motion)) say(process.argv.includes("--render") ? "bad" : "warn", `"${m.text}" comes letter by letter in ${m.secs} s at ${m.at.toFixed(1)} s: its ${m.n} letters want ${m.need} s at least (0.05 s a letter)`, "slow the typing, or bring the line in whole (references/beats.md, Lettering)");
     const into = describe(contacts, height).filter((m) => m.kind === "into");
+    const selfInto = describeHeroSelfClashes(heroSelfClashes(motion, { file: (p) => fromFilm(p) }));
     for (const m of into) say(process.argv.includes("--render") ? "bad" : "warn", `the toy goes through something: ${m.text}`, "references/clearance.md says how to keep it clear");
-    if (!into.length) say("ok", "the toy goes through nothing");
+    for (const m of selfInto) say(process.argv.includes("--render") ? "bad" : "warn", `the toy's limb pierces its own head: ${m.text}`, 'check toy.json "signature" (use { "move": "wave" } when the toy has no glasses) and outward IK aim targets');
+    if (!into.length && !selfInto.length) say("ok", "the toy goes through nothing");
     const clashes = describeClashes(solidClashes(motion));
     for (const m of clashes) say(process.argv.includes("--render") ? "bad" : "warn", `objects go through each other: ${m.text}`, "references/clearance.md says how to keep props and cards clear");
     if (!clashes.length) say("ok", "no props or cards go through each other");

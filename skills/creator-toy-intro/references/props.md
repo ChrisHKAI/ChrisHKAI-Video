@@ -57,12 +57,18 @@ A prop is a module in the film's workspace, set in film.json
 - `sample(put, t)`: every object's transform at film time t,
   `put(name, trs(position, quaternion, scale))`, in the end card's stage
   (`ctx.cta(x, y, z)` turns stage metres into the world). Hidden before it
-  arrives: scale `ctx.lib.HIDDEN`. Note that `prism` extrudes its `depth` along
-  local `Z` with circular/polygonal faces in `XY`: wrap horizontal round
-  pedestals in `ctx.lib.qFlat(yaw)` (which turns local `+Z` to world `+Y`, and
-  scale local `Z` for vertical landing squash) so the cylinder lies flat under
-  the toy's feet instead of standing upright like a vertical coin (`clearance`
-  tests `prism` solids and stops when an upright cylinder swallows the toy's legs).
+  arrives: scale `ctx.lib.HIDDEN`. Note that `prism` extrudes along local `Z`
+  by default, or upright along `+Y` when `axis: "y"` is set (`{ type: "prism",
+  axis: "y", sides: 8, r: 0.03, depth: 0.12 }`—prefer `axis: "y"` with
+  `ctx.lib.qAxis([0, 1, 0], yaw)` for upright mugs, columns, spires and pedestals
+  rather than `qEuler(-Math.PI / 2, yaw, 0)`, which tilts vertical cylinders
+  sideways; or wrap flat floor medallions in `ctx.lib.qFlat(yaw)`). For miniature
+  screens mounted on a prop laptop or phone, pass `{ decor: true }` to
+  `ctx.lib.picture(file, w, { decor: true })` (which also exposes `.declare` and
+  `.put`) so showcase-card slice/block checks skip the miniature screen while
+  `coplanarCards` still guards against lid Z-fighting. Pass `group: "<name>"` on
+  `add({ name, group, … })` when parts of one compound prop do not share a single
+  `<prefix>_` token.
   Similarly, `tube` caps both endpoints with full spheres of `radii[0]` / `radii[-1]`
   along all 3 axes (`±Z` included): when building a flattened 3D icon such as a GPS
   map pin (`*_cone` + `*_head` + `*_core`), keep the cone's top radius thinner than
@@ -97,7 +103,10 @@ step makes them. Worked example:
 Its height: the end card's camera is framed for the snail, whose top (where
 the toy's feet stand, `topAt`) is about 0.08 m above the stage. A prop much
 taller than that is cut by the frame: keep its top near 0.08 m, or move the
-end card's camera (film.json `story.camera2`), and keep miniature side towers,
+end card's camera (film.json `story.camera2`—conversely, if `two-column` pulls
+the camera so wide that the toy shrinks under 20% of frame height, tighten
+`story.camera2.dist` so the closing frame stays as full as the paper frames;
+`pace` warns on `ctaShrunk`), and keep miniature side towers,
 globes or tabletop gadgets low on the desk and cleanly clear of the toy's
 standing silhouette—never float hollow viewfinder frames or banner cards behind
 the toy's head where bars slice across artwork (`check` warns if a custom prop

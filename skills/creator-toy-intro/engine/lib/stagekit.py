@@ -971,3 +971,51 @@ def plaque(
             x += div_w + div_gap
 
     return im.resize((max(1, w2x // 2), max(1, h2x // 2)), Image.Resampling.LANCZOS).convert("RGB")
+
+
+def splice_rows(im, y0, y1=None, seam=0):
+    """Excise one `(y0, y1)` horizontal pixel band—or an iterable of `(y0, y1)` bands—from `PIL.Image` `im`
+    and close the gap seamlessly (with optional `seam` px cross-blend), so redacting a private email, WeChat ID
+    or phone line from a profile/post screenshot never leaves a blank rectangle or slices neighbouring glyphs."""
+    spans = [(int(y0), int(y1))] if y1 is not None else [(int(a), int(b)) for a, b in y0]
+    w, h = im.size
+    clean = []
+    for a, b in sorted(spans):
+        a, b = max(0, min(h, a)), max(0, min(h, b))
+        if b <= a:
+            continue
+        if clean and a <= clean[-1][1]:
+            clean[-1] = (clean[-1][0], max(clean[-1][1], b))
+        else:
+            clean.append((a, b))
+    if not clean:
+        return im.copy()
+    arr = np.asarray(im)
+    pieces = []
+    cur = 0
+    for a, b in clean:
+        if a > cur:
+            pieces.append(arr[cur:a])
+        cur = b
+    if cur < h:
+        pieces.append(arr[cur:h])
+    if not pieces:
+        raise ValueError("splice_rows removed the entire image height")
+    if seam > 0 and len(pieces) > 1:
+        out_arr = pieces[0].astype(np.float32)
+        for nxt in pieces[1:]:
+            nxt_f = nxt.astype(np.float32)
+            k = min(int(seam), len(out_arr), len(nxt_f))
+            if k > 0:
+                mid = 0.5 * (out_arr[-1:] + nxt_f[:1])
+                w_top = np.linspace(0.0, 1.0, k + 1, dtype=np.float32)[1:].reshape(k, *([1] * (out_arr.ndim - 1)))
+                w_bot = np.linspace(1.0, 0.0, k + 1, dtype=np.float32)[:-1].reshape(k, *([1] * (out_arr.ndim - 1)))
+                top_s = np.round(out_arr[-k:] * (1.0 - 0.5 * w_top) + mid * (0.5 * w_top))
+                bot_s = np.round(nxt_f[:k] * (1.0 - 0.5 * w_bot) + mid * (0.5 * w_bot))
+                out_arr = np.concatenate([out_arr[:-k], top_s, bot_s, nxt_f[k:]], axis=0)
+            else:
+                out_arr = np.concatenate([out_arr, nxt_f], axis=0)
+        res = Image.fromarray(np.clip(out_arr, 0, 255).astype(np.uint8))
+        return res.convert(im.mode) if res.mode != im.mode else res
+    res = Image.fromarray(np.concatenate(pieces, axis=0))
+    return res.convert(im.mode) if res.mode != im.mode else res

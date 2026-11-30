@@ -168,6 +168,38 @@ def Capsule(a, b, r):
     return RoundCone(a, b, r, r)
 
 
+class FlatCone(Node):
+    """A flat-capped frustum / cylinder from a (radius ra) to b (radius rb), optional edge rounding e.
+    Unlike RoundCone, its ends are flat discs perpendicular to b - a so skirt, robe, sleeve and plinth
+    hems terminate cleanly at a and b without bulging into hemispherical under-bowls."""
+
+    def __init__(self, a, b, ra, rb=None, e=0.0):
+        rb = ra if rb is None else rb
+        self.a, self.b = np.asarray(a, float), np.asarray(b, float)
+        self.ra, self.rb, self.e = float(ra), float(rb), float(e)
+        r = max(self.ra, self.rb) + self.e
+        self.lo = np.minimum(self.a, self.b) - r
+        self.hi = np.maximum(self.a, self.b) + r
+
+    def f(self, P):
+        ra, rb = max(self.ra - self.e, 1e-6), max(self.rb - self.e, 1e-6)
+        ba = self.b - self.a
+        paba_den = max(float(ba @ ba), 1e-12)
+        pa = P - self.a
+        paba = (pa @ ba) / paba_den
+        x = np.linalg.norm(pa - np.outer(paba, ba), axis=1)
+        ca_x = np.maximum(0.0, x - np.where(paba < 0.5, ra, rb))
+        ca_y = np.abs(paba - 0.5) - 0.5
+        rba = rb - ra
+        k = rba * rba + paba_den
+        f_ = np.clip((rba * (x - ra) + paba * paba_den) / k, 0.0, 1.0)
+        cb_x = x - ra - f_ * rba
+        cb_y = paba - f_
+        s = np.where((cb_x < 0.0) & (ca_y < 0.0), -1.0, 1.0)
+        d2 = np.minimum(ca_x * ca_x + ca_y * ca_y * paba_den, cb_x * cb_x + cb_y * cb_y * paba_den)
+        return s * np.sqrt(np.maximum(d2, 0.0)) - self.e
+
+
 class Plane(Node):
     """The half-space dot(p - c, n) > 0 is outside; bounded by a box."""
 

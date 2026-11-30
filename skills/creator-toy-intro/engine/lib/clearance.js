@@ -350,13 +350,15 @@ function solid(o) {
     case "drum": return { o, radius: Math.hypot(g.r, g.w / 2), depth: (p, s) => Math.min(g.r * Math.abs(s[1]) - Math.hypot(p[1], p[2]), (g.w / 2) * Math.abs(s[0]) - Math.abs(p[0])) };
     case "prism": {
       const bev = g.bevel ?? 0, r = Math.abs(g.r ?? g.radius ?? 0.02) + bev, hz = Math.abs(g.depth ?? 0.01) / 2 + bev;
+      const upY = String(g.axis ?? "z").toLowerCase() === "y";
       return {
         o,
         radius: Math.hypot(r, hz),
         depth: (p, s) => {
-          const rx = r * Math.abs(s[0]), ry = r * Math.abs(s[1]);
-          const radial = (1 - Math.hypot(p[0] / Math.max(rx, 1e-6), p[1] / Math.max(ry, 1e-6))) * Math.min(rx, ry);
-          return Math.min(radial, hz * Math.abs(s[2]) - Math.abs(p[2]));
+          const a0 = 0, a1 = upY ? 2 : 1, aAx = upY ? 1 : 2;
+          const r0 = r * Math.abs(s[a0]), r1 = r * Math.abs(s[a1]);
+          const radial = (1 - Math.hypot(p[a0] / Math.max(r0, 1e-6), p[a1] / Math.max(r1, 1e-6))) * Math.min(r0, r1);
+          return Math.min(radial, hz * Math.abs(s[aAx]) - Math.abs(p[aAx]));
         },
       };
     }
@@ -439,7 +441,8 @@ function propBoundsSpec(o) {
   }
   if (g.type === "prism" && (g.r != null || g.radius != null)) {
     const bev = Math.abs(g.bevel ?? 0), r = Math.abs(g.r ?? g.radius) + bev, hz = Math.abs(g.depth ?? 0.01) / 2 + bev;
-    return { c: [0, 0, 0], h: [r, r, hz], card: false };
+    const upY = String(g.axis ?? "z").toLowerCase() === "y";
+    return { c: [0, 0, 0], h: upY ? [r, hz, r] : [r, r, hz], card: false };
   }
   if (g.type === "plane" && (o.mat?.type === "card2d" || o.mat?.type === "sticker") && g.w && g.h) {
     return g.flat
@@ -478,6 +481,19 @@ function groupOf(name) {
   const rest = name.slice(beat.length);
   const i = rest.indexOf("_");
   return beat + (i >= 0 ? rest.slice(0, i) : rest);
+}
+
+function groupKey(o) {
+  if (typeof o?.group === "string" && o.group.trim()) {
+    const beat = o.name?.match(/^(beat\d+_)/)?.[1] ?? "";
+    const g = o.group.trim();
+    return beat && !g.startsWith(beat) ? beat + g : g;
+  }
+  return groupOf(o?.name ?? "");
+}
+
+function isDecorScreen(o) {
+  return o?.decor === true || /(?:^|_)(?:lap_ui|tlap_ui|mini_ui|watch_ui|phone_ui|pad_ui|decor_ui)$/i.test(o?.name ?? "");
 }
 
 const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -538,7 +554,7 @@ export function solidClashes(anim, { toy = "hero", pierceTol = 0.008, embedTol =
   const under = (o, root) => { for (let p = o; p; p = objects.get(p.parent)) if (p.name === root) return true; return false; };
   const items = anim.objects
     .filter((o) => o.geo && !under(o, toy) && !o.letter && !o.mat?.outline && !SKIP_NAME.test(o.name) && !SKIP_PROP_MATS.has(o.mat?.type))
-    .map((o) => ({ o, spec: boxSpec(o), group: groupOf(o.name), card: o.geo.type === "uiBox" }))
+    .map((o) => ({ o, spec: boxSpec(o), group: groupKey(o), card: o.geo.type === "uiBox" }))
     .filter((x) => x.spec);
   if (items.length < 2) return [];
 
@@ -2623,12 +2639,12 @@ export function frameSlicesCard(anim, { aspect = 16 / 9, minSecs = 0.25, every =
   const fgParts = [];
   for (const o of anim.objects) {
     if (!o.geo || under(o, "hero") || o.letter || o.mat?.outline || SKIP_NAME.test(o.name)) continue;
-    if (o.geo.type === "uiBox" && Array.isArray(o.geo.rect) && o.geo.rect.length >= 4 && !BUILTIN_CARD.test(o.name)) {
+    if (o.geo.type === "uiBox" && Array.isArray(o.geo.rect) && o.geo.rect.length >= 4 && !BUILTIN_CARD.test(o.name) && !isDecorScreen(o)) {
       const spec = boxSpec(o);
       if (spec) cards.push({ o, spec, unit: o.geo.unitScale ?? 1 });
-    } else if (!BUILTIN_OBJ.test(o.name) && !SKIP_PART.test(o.name) && (o.geo.type === "roundBox" || o.geo.type === "box" || o.geo.type === "curve")) {
+    } else if (!BUILTIN_OBJ.test(o.name) && !SKIP_PART.test(o.name) && !SKIP_PROP_MATS.has(o.mat?.type) && (o.geo.type === "roundBox" || o.geo.type === "box" || o.geo.type === "curve")) {
       const spec = propBoundsSpec(o);
-      if (spec) fgParts.push({ o, spec, group: groupOf(o.name) });
+      if (spec) fgParts.push({ o, spec, group: groupKey(o) });
     }
   }
   if (!cards.length || !fgParts.length) return [];
@@ -2988,13 +3004,13 @@ export function propBlocksCard(anim, { aspect = 16 / 9, minSecs = 0.35, every = 
   const fgGroups = new Map();
   for (const o of anim.objects) {
     if (!o.geo || under(o, "hero") || o.letter || o.mat?.outline || SKIP_NAME.test(o.name)) continue;
-    if (o.geo.type === "uiBox" && Array.isArray(o.geo.rect) && o.geo.rect.length >= 4 && !BUILTIN_CARD.test(o.name)) {
+    if (o.geo.type === "uiBox" && Array.isArray(o.geo.rect) && o.geo.rect.length >= 4 && !BUILTIN_CARD.test(o.name) && !isDecorScreen(o)) {
       const spec = boxSpec(o);
-      if (spec) cards.push({ o, spec, unit: o.geo.unitScale ?? 1, group: groupOf(o.name) });
-    } else if (!BUILTIN_OBJ.test(o.name) && !SKIP_PART.test(o.name) && o.geo.type !== "uiBox") {
+      if (spec) cards.push({ o, spec, unit: o.geo.unitScale ?? 1, group: groupKey(o) });
+    } else if (!BUILTIN_OBJ.test(o.name) && !SKIP_PART.test(o.name) && !SKIP_PROP_MATS.has(o.mat?.type) && o.mat?.type !== "spark" && o.geo.type !== "uiBox") {
       const spec = propBoundsSpec(o);
       if (!spec || Math.max(...spec.h) * 2 > 0.45) continue;
-      const grp = groupOf(o.name);
+      const grp = groupKey(o);
       if (!fgGroups.has(grp)) fgGroups.set(grp, []);
       fgGroups.get(grp).push({ o, spec });
     }
@@ -3549,7 +3565,7 @@ export function buriedCompoundCores(anim, { minMargin = 0.0004, minSecs = 0.35, 
   const shellsByGroup = new Map();
   for (const o of anim.objects) {
     if (!o.geo || under(o, "hero") || o.letter || o.mat?.outline || SKIP_NAME.test(o.name)) continue;
-    const grp = groupOf(o.name);
+    const grp = groupKey(o);
     if (!grp || grp === o.name) continue;
     const spec = propBoundsSpec(o);
     if (!spec) continue;
@@ -3826,7 +3842,7 @@ export function flashCards(anim, { aspect = 16 / 9, minVisibleSecs = 0.20, minHo
   const cardsByBeat = new Map();
   for (const o of anim.objects) {
     const bm = o.name.match(/^(beat\d+)_/);
-    if (!bm || !o.geo || under(o, "hero") || SKIP_NAME.test(o.name) || SKIP_BG_CARD.test(o.name) || WIPE_CARD.test(o.name)) continue;
+    if (!bm || !o.geo || under(o, "hero") || SKIP_NAME.test(o.name) || SKIP_BG_CARD.test(o.name) || WIPE_CARD.test(o.name) || isDecorScreen(o)) continue;
     if (o.geo.type !== "uiBox" || !Array.isArray(o.geo.rect)) continue;
     const beat = bm[1];
     if (!cardsByBeat.has(beat)) cardsByBeat.set(beat, []);
@@ -3927,7 +3943,7 @@ export function tinyShowcaseCards(anim, { aspect = 16 / 9, minWidthShare = null,
   const cardsByBeat = new Map();
   for (const o of anim.objects) {
     const bm = o.name.match(/^(beat\d+)_/);
-    if (!bm || !o.geo || under(o, "hero") || SKIP_NAME.test(o.name) || SKIP_TINY.test(o.name)) continue;
+    if (!bm || !o.geo || under(o, "hero") || SKIP_NAME.test(o.name) || SKIP_TINY.test(o.name) || isDecorScreen(o)) continue;
     if (o.geo.type !== "uiBox" || !Array.isArray(o.geo.rect) || o.geo.rect.length < 4) continue;
     const [, , rw, rh] = o.geo.rect;
     if (!(rw > 0 && rh > 0)) continue;
@@ -4150,6 +4166,139 @@ export function describeCardCoversBackdropProp(items) {
     kind: "warn",
     ...m,
     text: `${m.from.toFixed(1)}–${m.to.toFixed(1)} s: picture card ${m.card} covers ${Math.round(m.share * 100)}% of sky motif ${m.motif} on camera at ${m.peak.toFixed(2)} s`,
+  }));
+}
+
+/**
+ * Detect toy hand/arm self-intersections deep inside `hero_head` (e.g. copying `"signature": { "move": "glasses", "at": [0, 90, 21] }`
+ * onto a wide sculpted chibi head with no glasses, driving `hero_handL` straight inside the character's cheek).
+ * Works on both primitive heads (`roundBox`, `ellipsoid`, `blob`, `prism`) and sculpted `.npz` (`mesh`) heads.
+ */
+export function heroSelfClashes(anim, { toy = "hero", minDepth = 0.0085, minSecs = 0.18, every = 2, file = (p) => p } = {}) {
+  const objects = new Map(anim.objects.map((o) => [o.name, o]));
+  if (!objects.has(toy)) return [];
+  const under = (o, root) => { for (let p = o; p; p = objects.get(p.parent)) if (p.name === root) return true; return false; };
+  const headObj = anim.objects.find((o) => o.geo && (o.name === `${toy}_head` || (under(o, toy) && /(?:^|_)head$/i.test(o.name))));
+  if (!headObj) return [];
+
+  let headDepthAt = null;
+  const hdSolid = solid(headObj);
+  if (hdSolid) {
+    headDepthAt = (pWorld, headW) => hdSolid.depth(toLocal(headW, pWorld), headW.s);
+  } else if (headObj.geo?.type === "mesh" && headObj.geo.file) {
+    const raw = npy(file(headObj.geo.file), "verts.npy");
+    const nVerts = Math.floor(raw.length / 3);
+    if (nVerts >= 12) {
+      const step = Math.max(1, Math.floor(nVerts / 960));
+      const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      const pts = [];
+      for (let i = 0; i < nVerts; i += step) {
+        const x = raw[3 * i], y = raw[3 * i + 1], z = raw[3 * i + 2];
+        if (x < lo[0]) lo[0] = x; if (x > hi[0]) hi[0] = x;
+        if (y < lo[1]) lo[1] = y; if (y > hi[1]) hi[1] = y;
+        if (z < lo[2]) lo[2] = z; if (z > hi[2]) hi[2] = z;
+        pts.push([x, y, z]);
+      }
+      const C = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+      const dirs = pts.map((p) => {
+        const dv = [p[0] - C[0], p[1] - C[1], p[2] - C[2]];
+        const r = Math.hypot(...dv) || 1e-6;
+        return { p, r, u: [dv[0] / r, dv[1] / r, dv[2] / r] };
+      });
+      headDepthAt = (pWorld, headW) => {
+        const sx = Math.abs(headW.s[0]) || 1, sy = Math.abs(headW.s[1]) || 1, sz = Math.abs(headW.s[2]) || 1;
+        const lp = toLocal(headW, pWorld);
+        const q = [lp[0] / sx, lp[1] / sy, lp[2] / sz];
+        if (q[0] <= lo[0] || q[0] >= hi[0] || q[1] <= lo[1] || q[1] >= hi[1] || q[2] <= lo[2] || q[2] >= hi[2]) return -1;
+        const dq = [q[0] - C[0], q[1] - C[1], q[2] - C[2]];
+        const d = Math.hypot(...dq);
+        const uq = d > 1e-6 ? [dq[0] / d, dq[1] / d, dq[2] / d] : [0, 0, 1];
+        const coneR = [];
+        let minDist2 = Infinity;
+        for (const v of dirs) {
+          const dx = q[0] - v.p[0], dy = q[1] - v.p[1], dz = q[2] - v.p[2];
+          const d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 < minDist2) minDist2 = d2;
+          if (d <= 1e-6 || dot3(v.u, uq) >= 0.94) coneR.push(v.r);
+        }
+        if (coneR.length < 2) return -1;
+        coneR.sort((a, b) => a - b);
+        const rSurf = coneR[Math.floor((coneR.length - 1) * 0.35)];
+        if (d >= rSurf) return -1;
+        return Math.min(rSurf - d, Math.sqrt(minDist2)) * Math.min(sx, sy, sz);
+      };
+    }
+  }
+  if (!headDepthAt) return [];
+
+  const nonHeadLimbs = anim.objects.filter((o) => o.geo && o.name !== toy && o.name !== headObj.name && under(o, toy) && !under(o, headObj.name));
+  const dedicatedHands = nonHeadLimbs.filter((o) => /(?:^|_)(?:hand|fist|paw|palm|finger|thumb|wrist|forearm)(?:[LR]|\d|_|$)/i.test(o.name));
+  const limbProbes = [];
+  if (dedicatedHands.length) {
+    for (const o of dedicatedHands) {
+      const pts = probesOf(o.geo, file);
+      if (pts.length) limbProbes.push({ o, pts });
+    }
+  } else {
+    for (const o of nonHeadLimbs.filter((x) => /(?:^|_)arm[LR]$/i.test(x.name))) {
+      const allPts = probesOf(o.geo, file);
+      const maxReach = Math.max(0, ...allPts.map(([p]) => Math.hypot(...p)));
+      const pts = maxReach > 1e-4 ? allPts.filter(([p]) => Math.hypot(...p) >= 0.55 * maxReach) : allPts;
+      if (pts.length) limbProbes.push({ o, pts });
+    }
+  }
+  if (!limbProbes.length) return [];
+
+  const sampleAt = trackReader(anim), SUB = anim.sub ?? 1;
+  const worldOf = (name, s, memo) => {
+    if (memo.has(name)) return memo.get(name);
+    const o = objects.get(name);
+    const local = sampleAt(name, s) ?? unpack(o.tr);
+    const w = o.parent && o.parent !== "root" ? compose(worldOf(o.parent, s, memo), local) : local;
+    memo.set(name, w);
+    return w;
+  };
+
+  const open = new Map(), out = [];
+  for (let f = 0; f < anim.frames; f += every) {
+    const s = f * SUB, t = f / anim.fps, memo = new Map();
+    const heroW = worldOf(toy, s, memo);
+    const seenNow = new Set();
+    if (Math.min(...heroW.s.map(Math.abs)) >= 0.25) {
+      const headW = worldOf(headObj.name, s, memo);
+      if (Math.min(...headW.s.map(Math.abs)) >= 0.25) {
+        for (const { o, pts } of limbProbes) {
+          const w = worldOf(o.name, s, memo);
+          const minSc = Math.min(...w.s.map(Math.abs));
+          if (minSc < 0.25) continue;
+          let worst = -1;
+          for (const [lp, rProbe] of pts) {
+            const pen = headDepthAt(apply(w, lp), headW) + (rProbe ?? 0) * minSc * 0.5;
+            if (pen > worst) worst = pen;
+          }
+          if (worst < minDepth) continue;
+          seenNow.add(o.name);
+          const cur = open.get(o.name);
+          if (!cur) open.set(o.name, { part: o.name, head: headObj.name, from: t, to: t, peak: t, depth: worst });
+          else {
+            cur.to = t;
+            if (worst > cur.depth) Object.assign(cur, { depth: worst, peak: t });
+          }
+        }
+      }
+    }
+    for (const [k, v] of open) if (!seenNow.has(k)) { out.push(v); open.delete(k); }
+  }
+  out.push(...open.values());
+  return out.filter((m) => m.to - m.from >= minSecs - 1e-6).sort((a, b) => a.from - b.from || b.depth - a.depth);
+}
+
+export function describeHeroSelfClashes(items) {
+  return items.map((m) => ({
+    kind: "into",
+    ...m,
+    depthMm: +(m.depth * 1000).toFixed(1),
+    text: `${m.from.toFixed(2)}–${m.to.toFixed(2)} s: ${m.part.replace(/^hero_/, "toy ")} pierces into ${m.head.replace(/^hero_/, "toy ")} (${(m.depth / MM).toFixed(0)} mm deep, worst at ${m.peak.toFixed(2)} s)`,
   }));
 }
 

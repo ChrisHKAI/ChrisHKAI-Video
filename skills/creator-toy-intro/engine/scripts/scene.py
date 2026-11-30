@@ -385,7 +385,7 @@ def material(spec):
     elif kind == "glow":
         e = nt.nodes.new("ShaderNodeEmission")
         e.inputs["Color"].default_value = rgba(spec["color"])
-        e.inputs["Strength"].default_value = spec["strength"]
+        e.inputs["Strength"].default_value = float(spec.get("strength", spec.get("emit", 1.0)))
         L.new(e.outputs["Emission"], out.inputs["Surface"])
     elif kind == "cover":
         tc = nt.nodes.new("ShaderNodeTexCoord")

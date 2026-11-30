@@ -51,11 +51,15 @@ Read only, always: never like, follow, comment or message.
      API credits, or when the local `grok` CLI has no quota / is not signed in,
      query `https://x.com/i/grok` inside their logged-in X session together
      with dated `from:<handle> since:YYYY-MM-DD until:YYYY-MM-DD` searches in
-     X's search bar (note: cold-loading `https://x.com/i/grok` in a fresh tab
-     often hits X's SSR error screen—navigate to `https://x.com/<handle>` first
-     and click the left-sidebar SPA link `a[href="/i/grok"]` so Grok opens
-     cleanly), and either set `"grok": false` in `film.json` or write the
-     collected leads to `research/grok.json`.
+     X's search bar—always parenthesize `OR` keyword groups (`from:<handle> (kw1 OR kw2)`,
+     never bare `from:<handle> kw1 OR kw2`, which X parses as `(from:<handle> kw1) OR kw2`
+     and floods results with strangers' posts!)—and note two browser quirks:
+     cold-loading `https://x.com/i/grok` in a fresh tab often hits X's SSR error
+     screen (navigate to `https://x.com/<handle>` first and click the left-sidebar
+     SPA link `a[href="/i/grok"]`), and programmatic `insertText` leaves Grok's
+     React composer Send button disabled (focus `[data-testid="grok-editor"]` or
+     the composer `textarea` and type via `keyboard.type(...)`), then either set
+     `"grok": false` in `film.json` or write the collected leads to `research/grok.json`.
   2. **Grok Build CLI (`grok-search.mjs`)**, when installed, signed in, and the
      user chose it in step 1 without asking for the free web-only route
      (film.json `grok`: true): run it first, before the browser, every time:
@@ -98,7 +102,8 @@ Read only, always: never like, follow, comment or message.
 - No browser to use (or the user is away): the public sources, read only:
   - X: `https://api.fxtwitter.com/<handle>` (the profile and its counts)
     and `https://api.fxtwitter.com/<handle>/status/<id>` (a post, its
-    numbers, its media);
+    numbers, its media; pass `-A "Mozilla/5.0"` when `curl`'s default agent
+    returns `403`);
   - GitHub: `https://api.github.com/repos/<owner>/<repo>` (stars, forks,
     when it was made, its description), `…/readme` with `Accept:
     application/vnd.github.raw` and `…/contents/<folder>` (the work itself);
@@ -216,9 +221,14 @@ for a page that is not a profile.
   sets words in capitals by its style (THE NOMINEES FOR BEST STYLE) has them
   in their own case in its source (The Nominees for Best Style): keep the
   source's text; the check reads letters whatever their case.
-- Never keep phone numbers, WeChat IDs, prices or invite codes for the screen.
-  A bio line that carries one (「199 付费答疑群 +V: …」) is left out of
-  `profile.bio`; the rest of the page stays as theirs.
+- Never keep phone numbers, WeChat IDs, emails, prices or invite codes for the screen.
+  A bio line that carries one (「199 付费答疑群 +V: …」, 「📮合作邮箱：…」) is left out of
+  `profile.bio`; the rest of the page stays as theirs. When redacting such a
+  private contact line from a profile or post screenshot used in paper frames or
+  stage cards, excise the full row band on the source image *before* cropping or
+  resizing via `stagekit.splice_rows(im, y0, y1)` rather than painting a solid
+  rectangle after scaling (which leaves a conspicuous blank bar or slices the
+  descenders/ascenders of adjacent lines).
 
 `research/` stays out of any git repository.
 

@@ -136,7 +136,11 @@ For chibi / hooded characters:
   above a curved upper lash arch over a vertical oval iris so chibi eyes never
   read as round white-sclera doll spheres;
 - angle waist-bow ribbons slightly forward (`-y` in Blender sculpt space) as
-  they hang down so flaring pleated skirts do not swallow the ribbon tails.
+  they hang down so flaring pleated skirts do not swallow the ribbon tails;
+- shape flat-hemmed skirts, robes, tunics and rolled cuffs with `sdf.FlatCone(a, b, ra, rb, e=1.2)`
+  instead of `sdf.RoundCone`: `RoundCone` caps `b` with a full sphere of radius
+  `rb` that bulges below the hem into a rounded bowl and pulls hem-trim paint
+  onto the underside of the garment.
 
 ## The signature move
 
@@ -146,6 +150,12 @@ its left fingers to its glasses at that point (mm, toy space: the hinge of
 the frame), anything else a wave of the left arm, a cat's raised paw. Without
 the field it waves (an `object` toy wobbles to its side). `import-sculpt.py`
 and `characters/build.mjs` find the hinge of a toy's glasses by themselves.
+Never copy `"signature": { "move": "glasses", "at": [0, 90, 21] }` onto a toy
+without glasses—on a bare chibi face `[0, 90, 21]` sits inside the cheek and
+drives `hero_handL` straight into `hero_head` (`check` warns on `"glasses"`
+without a glasses/lens/visor part, and `heroSelfClashes` blocks `--render` when
+a hand pierces the head); use `{ "move": "wave" }` or aim clearly outside the
+head silhouette (such as a cap brim or shoulder badge).
 The move should be the creator's own: what they do in their pictures, their
 catchphrase as a gesture. When none of these fits, write it: a film's own
 move goes in the film's code (references/beats.md, "A beat of your own").

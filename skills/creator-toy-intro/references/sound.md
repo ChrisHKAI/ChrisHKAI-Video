@@ -41,7 +41,8 @@ plays its effects alone, and `next` and `check` say so.
 - `hits`: the film's big moments, in film seconds; `cues`: every effect;
 - `dur`, `bpm`, `beat`, `bar`, `sr`, `n`, `film` (film.json);
 - `real`: the sampled instruments, when the libraries are on this computer
-  (`note`, `hit`, `chord`, `room`: `piano`, `violins`, `violins_pizz`,
+  (`note`, `hit`, `chord`, `room(x, size=0.5, mix=0.2)`—also accepts `wet=` as
+  an alias for `mix`, available on `synth.room(...)` as well: `piano`, `violins`, `violins_pizz`,
   `violins_spic`, `violins_trem`, `violas`, `cellos`, `kalimba`, `marimba`,
   `glockenspiel`, `guitar_nylon`, `electric_guitar`, `electric_bass`,
   `jazz_bass`, `ukulele`, `dan_tranh`/`guzheng`, `erhu`, `harp`, `drum_kit`,

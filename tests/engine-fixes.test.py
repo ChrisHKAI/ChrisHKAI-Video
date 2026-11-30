@@ -2571,5 +2571,240 @@ class V0824EngineImprovementTests(unittest.TestCase):
                     self.assertTrue((fdir2 / "build/poses" / p_nm).is_file(), f"missing {p_nm}: {r_poses.stdout}")
 
 
+class V0826EngineImprovementTests(unittest.TestCase):
+    def test_v0826_room_wet_guard_flatcone_splice_rows_pacing_and_check_mat_signature(self):
+        from PIL import Image
+        import compose
+        import pacing
+        import sdf
+        import stagekit
+        import synth
+
+        # 1) compose.Real.room & synth.room accept `wet=` and ignore accidental positional `ctx.sr` (48000)
+        dry = np.zeros((4800, 2), dtype=float)
+        dry[100:220, 0] = 0.6
+        dry[100:220, 1] = -0.4
+        wet_synth = synth.room(dry, size=0.5, wet=0.18)
+        wet_sr_guard = synth.room(dry, 48000, wet=0.18)
+        self.assertEqual(wet_synth.shape, (4800, 2))
+        self.assertTrue(np.isfinite(wet_synth).all())
+        np.testing.assert_allclose(wet_synth, wet_sr_guard, atol=1e-6)
+
+        class _DummyRealMod:
+            S = synth
+            USED = set()
+
+        r_wrap = compose.Real(_DummyRealMod())
+        wet_real = r_wrap.room(dry, 48000, wet=0.14)
+        self.assertEqual(wet_real.shape, (4800, 2))
+        self.assertGreater(float(np.abs(wet_real[250:900]).sum()), 0.0)
+
+        # 2) sdf.FlatCone terminates flat at both caps unlike RoundCone's spherical end-bulge
+        fc = sdf.FlatCone([0, 0, 0], [0, 0, 10], 5.0, 8.0)
+        rc = sdf.RoundCone([0, 0, 0], [0, 0, 10], 5.0, 8.0)
+        pts = np.array([[0.0, 0.0, 5.0], [0.0, 0.0, -1.0], [0.0, 0.0, 11.0]])
+        d_fc = fc(pts)
+        d_rc = rc(pts)
+        self.assertLess(d_fc[0], -4.5)
+        self.assertAlmostEqual(float(d_fc[1]), 1.0, places=5)
+        self.assertAlmostEqual(float(d_fc[2]), 1.0, places=5)
+        self.assertLess(d_rc[1], -3.5, "RoundCone bulges below flat skirt hem")
+        self.assertLess(d_rc[2], -6.5, "RoundCone bulges past upper cap")
+
+        # 3) stagekit.splice_rows excises single or multiple private contact rows seamlessly
+        src_arr = np.zeros((20, 8, 3), dtype=np.uint8)
+        src_arr[:6] = (240, 240, 240)
+        src_arr[6:12] = (255, 0, 0)  # private email band to remove
+        src_arr[12:] = (20, 40, 80)
+        im_src = Image.fromarray(src_arr)
+        spliced = stagekit.splice_rows(im_src, 6, 12)
+        self.assertEqual(spliced.size, (8, 14))
+        sp_arr = np.asarray(spliced)
+        self.assertEqual(tuple(sp_arr[5, 0]), (240, 240, 240))
+        self.assertEqual(tuple(sp_arr[6, 0]), (20, 40, 80))
+        spliced_seam = stagekit.splice_rows(im_src, [(6, 12)], seam=2)
+        self.assertEqual(spliced_seam.size, (8, 14))
+
+        # 4) pacing.post_reveal_holds, phantom_cues, and ctaShrunk
+        with tempfile.TemporaryDirectory() as tmp:
+            fdir = Path(tmp)
+            (fdir / "build").mkdir(parents=True)
+            (fdir / "assets").mkdir(parents=True)
+            Image.new("RGB", (64, 64), (40, 90, 200)).save(fdir / "assets/c.png")
+            fps, sub, dur = 30, 1, 10.0
+            S = int(dur * fps * sub)
+            # 6s custom beat (0..6s): card pops at 1.4s and freezes until 6.0s; unmotivated "ding" at 4.2s;
+            # then 4s endCard (6..10s) where camera sits far back (z=2.4m) so 0.10m toy shrinks to ~9.5%..14% (< 20%)
+            (fdir / "film.json").write_text(json.dumps({
+                "id": "pace-v0826",
+                "template": "isnail-30",
+                "theme": "x-desktop",
+                "format": {"fps": fps, "bpm": 120, "duration": dur, "size": [1920, 1080]},
+                "toy": "toy.json",
+                "story": {"segments": [{"beat": "beats/b0.js", "bars": 3}, {"story": [26, "end"]}]},
+            }))
+            (fdir / "toy.json").write_text(json.dumps({
+                "name": "TinyEnd", "height": 0.11,
+                "colors": {"body": "#3B82F6"},
+                "joints": {"body": {"p": [0, 0, 0], "parent": None}, "head": {"p": [0, 0.06, 0], "parent": "body"}},
+                "parts": [
+                    {"name": "torso", "shape": "ellipsoid", "r": [0.025, 0.035, 0.025], "pos": [0, 0.035, 0], "mat": "body", "group": "body"},
+                    {"name": "head", "shape": "ellipsoid", "r": [0.03, 0.028, 0.03], "pos": [0, 0.082, 0], "mat": "body", "group": "head"},
+                ],
+            }))
+            tl = {
+                "FPS": fps, "DURATION": dur, "BPM": 120, "BEAT": 0.5, "BAR": 2.0,
+                "SEGMENTS": [
+                    {"kind": "beat", "beat": "beats/b0.js", "f0": 0.0, "f1": 6.0},
+                    {"kind": "story", "f0": 6.0, "f1": 10.0, "s0": 26.0, "s1": 30.0},
+                ],
+                "cues": [
+                    {"t": 1.4, "kind": "pop"},
+                    {"t": 4.2, "kind": "ding"},  # phantom cue during static hold!
+                ],
+            }
+            anim = {
+                "fps": fps, "sub": sub, "frames": S, "samples": S,
+                "objects": [
+                    {"name": "camera", "parent": "root", "camera": True, "tr": [0, 0.12, 1.4, 0, 0, 0, 1, 1, 1, 1]},
+                    {"name": "cta_floor", "parent": "root", "geo": {"type": "plane", "w": 4, "h": 4, "flat": True, "uvB": [0, 0, 1, 1]}, "tr": [50, 0, 0, 0, 0, 0, 1, 1, 1, 1]},
+                    {"name": "hero", "parent": "root", "tr": [0, 0, 0, 0, 0, 0, 1, 1, 1, 1]},
+                    {"name": "hero_torso", "parent": "hero", "geo": {"type": "ellipsoid", "r": [0.025, 0.035, 0.025]}, "tr": [0, 0.035, 0, 0, 0, 0, 1, 1, 1, 1]},
+                    {"name": "hero_head", "parent": "hero", "geo": {"type": "ellipsoid", "r": [0.03, 0.028, 0.03]}, "tr": [0, 0.082, 0, 0, 0, 0, 1, 1, 1, 1]},
+                    {"name": "beat0_card", "parent": "root", "geo": {"type": "uiBox", "rect": [-160, -100, 320, 200], "uvRect": [0, 0, 320, 200], "img": {"image": "assets/c.png", "w": 320, "h": 200}, "thickness": 0.002}, "mat": {"type": "ui", "image": "assets/c.png"}, "tr": [0, 0.2, 0, 0, 0, 0, 1, 1, 1, 1]},
+                ],
+                "tracks": {
+                    "camera": [
+                        [0, 0, 0.08, 0.85, 0, 0, 0, 1, 1, 1, 1],
+                        [179, 0, 0.08, 0.85, 0, 0, 0, 1, 1, 1, 1],
+                        [180, 50, 0.10, 1.55, 0, 0, 0, 1, 1, 1, 1],
+                        [S - 1, 50, 0.10, 1.55, 0, 0, 0, 1, 1, 1, 1],
+                    ],
+                    "hero": [
+                        [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1],
+                        [179, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1],
+                        [180, 50, 0, 0, 0, 0, 0, 1, 1, 1, 1],
+                        [S - 1, 50, 0, 0, 0, 0, 0, 1, 1, 1, 1],
+                    ],
+                    "beat0_card": [
+                        [0, 0, -2, 0, 0, 0, 0, 1, 0.0001, 0.0001, 0.0001],
+                        [40, 0, -2, 0, 0, 0, 0, 1, 0.0001, 0.0001, 0.0001],
+                        [44, 0, 0.22, 0, 0, 0, 0, 1, 1, 1, 1],
+                        [179, 0, 0.22, 0, 0, 0, 0, 1, 1, 1, 1],
+                    ],
+                },
+                "colors": {},
+                "scalars": {"fov": [30.0] * S},
+            }
+            (fdir / "build/timeline.json").write_text(json.dumps(tl))
+            (fdir / "build/anim.json").write_text(json.dumps(anim))
+            (fdir / "build/reads.json").write_text(json.dumps([]))
+            subprocess.run(["node", str(SCRIPTS / "dump-hero.mjs")], env={**os.environ, "FILM": str(fdir)}, check=True, capture_output=True)
+            res = pacing.check(fdir)
+            self.assertEqual(len(res["postRevealHolds"]), 1)
+            self.assertIn((4.2, "ding"), res["phantomCues"])
+            self.assertEqual(len(res["ctaShrunk"]), 1)
+
+        # 5) check.mjs catches non-glasses signature="glasses", missing paper/glow colors, and undefined toy colour keys
+        with tempfile.TemporaryDirectory() as tmp2:
+            fdir2 = Path(tmp2)
+            for sub_d in ("build", "beats", "assets", "ui"):
+                (fdir2 / sub_d).mkdir(parents=True)
+            Image.new("RGB", (64, 64), (200, 210, 225)).save(fdir2 / "assets/avatar.png")
+            (fdir2 / "ui/profile.html").write_text('<div class="page">profile</div>')
+            for img_nm in ("ui.png", "retro.png", "a.jpg"):
+                Image.new("RGB", (64, 64), (20, 24, 30)).save(fdir2 / "assets" / img_nm)
+            g_stub = {"advance": 0.9, "rings": [[[0, 0], [0.5, 0], [0.5, 0.8], [0, 0.8]]]}
+            (fdir2 / "build/glyphs.json").write_text(json.dumps({
+                f"{role}:{ch}": g_stub for role in ("cjk", "latin", "heavy", "display") for ch in set(" 0123456789.万查看阅读可可@keke测试")
+            }))
+            (fdir2 / "beats/bad.js").write_text(
+                'export function makeBeat({ kit, quat, at }) {\n'
+                '  return {\n'
+                '    declare(add) {\n'
+                '      add({ name: "floor", geo: { type: "plane", w: 4, h: 4, flat: true, uvB: [0,0,1,1] }, mat: { type: "stage" } });\n'
+                '      add({ name: "bad_paper", geo: { type: "box", size: [0.1, 0.1, 0.01] }, mat: { type: "paper" } });\n'
+                '      add({ name: "bad_glow", geo: { type: "box", size: [0.1, 0.1, 0.01] }, mat: { type: "glow" } });\n'
+                '      add({ name: "bad_toy_col", geo: { type: "box", size: [0.1, 0.1, 0.01] }, mat: { type: "toy", key: "missingKey" } });\n'
+                '    },\n'
+                '    sample() {},\n'
+                '    pose() { return kit.stand(at(0, 0, 0)); },\n'
+                '    camera: kit.cameraFrom([{ t: 0, target: at(0, 0.08, 0), dist: 0.9, elev: 8, az: 0 }], { fov: 30, aspect: 16/9 }),\n'
+                '    cues() {},\n'
+                '    reads: [],\n'
+                '    storyboard: { part: { label: "b", what: "w", uses: "u" }, frames: [], hits: [] },\n'
+                '  };\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            (fdir2 / "toy.json").write_text(json.dumps({
+                "name": "NoGlasses", "height": 0.11, "center": [0, 0.055, 0],
+                "signature": {"move": "glasses", "at": [0, 90, 21]},
+                "colors": {"body": "#3B82F6", "plinth": "#F8FAFC", "plinthTop": "#3B82F6"},
+                "joints": {
+                    "body": {"p": [0, 0, 0], "parent": None}, "head": {"p": [0, 0.06, 0], "parent": "body"},
+                    "armL": {"p": [0.03, 0.06, 0], "parent": "body"}, "armR": {"p": [-0.03, 0.06, 0], "parent": "body"},
+                    "legL": {"p": [0.015, 0.02, 0], "parent": "body"}, "legR": {"p": [-0.015, 0.02, 0], "parent": "body"},
+                },
+                "parts": [{"name": "head", "shape": "ellipsoid", "r": [0.03, 0.03, 0.03], "pos": [0, 0.08, 0], "mat": "body", "group": "head"}],
+            }))
+            (fdir2 / "film.json").write_text(json.dumps({
+                "id": "mat-sig-test", "step": "story", "template": "isnail-30", "theme": "x-desktop",
+                "format": {"fps": 30, "bpm": 120, "duration": 8, "size": [1920, 1080]},
+                "profile": {"name": "可可", "handle": "keke", "bio": ["AI"], "avatar": "assets/avatar.png"},
+                "posts": {"pinned": {"title": "p", "count": "1万", "cover": "assets/a.jpg"}, "retro": {"title": "r", "count": "1万"}},
+                "counter": {"value": 1, "unit": "万", "label": "查看", "display": "1万"},
+                "toyFrom": ["assets/avatar.png"], "toy": "toy.json",
+                "type": {"heavy": [{"family": "PingFang SC", "style": "Semibold"}], "why": "clear"},
+                "story": {"segments": [{"beat": "beats/bad.js", "bars": 2}, {"story": [26, "end"]}]},
+                "cta": {"layout": "two-column", "slogan": [{"text": "测试", "paper": "cream"}], "name": {"text": "可可", "paper": "cream"}, "handle": {"text": "@keke", "paper": "blue"}, "prop": {"kind": "plinth"}},
+                "branding": {"logo": "M0 0h1v1z"},
+            }))
+            r_chk = subprocess.run(
+                ["node", str(SCRIPTS / "check.mjs")],
+                cwd=str(ROOT),
+                env={**os.environ, "FILM": str(fdir2), "SKILL": str(SKILL)},
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(r_chk.returncode, 0)
+            self.assertIn('signature move is "glasses", but the toy has no glasses/lens/visor part', r_chk.stdout)
+            self.assertIn('(paper material) needs "color"', r_chk.stdout)
+            self.assertIn('uses toy colour "missingKey"', r_chk.stdout)
+
+        # 6) Blender scene.py builds upright prism (`axis: "y"`) taller along world +Y (Blender +Z) and `glow` without `strength`
+        blender_bin = "/Applications/Blender.app/Contents/MacOS/Blender"
+        if not Path(blender_bin).exists():
+            blender_bin = shutil.which("blender") or ""
+        if blender_bin:
+            with tempfile.TemporaryDirectory() as tmp3:
+                fdir3 = Path(tmp3)
+                (fdir3 / "build").mkdir()
+                (fdir3 / "film.json").write_text(json.dumps({"format": {"fps": 30, "duration": 1, "size": [160, 90]}, "toy": "toy.json", "cta": {}, "look": {}}))
+                (fdir3 / "toy.json").write_text(json.dumps({"colors": {"body": "#2F61EB"}, "height": 0.12}))
+                (fdir3 / "build/anim.json").write_text(json.dumps({
+                    "fps": 30, "frames": 1, "sub": 1, "samples": 1,
+                    "objects": [
+                        {"name": "camera", "parent": "root", "camera": True, "geo": None, "tr": [0, 0, 1, 0, 0, 0, 1, 1, 1, 1]},
+                        {"name": "fx", "parent": "root", "light": True, "geo": None, "tr": [0, 1, 1, 0, 0, 0, 1, 1, 1, 1]},
+                        {"name": "spire", "parent": "root", "geo": {"type": "prism", "axis": "y", "sides": 8, "r": 0.03, "depth": 0.24, "bevel": 0.002}, "mat": {"type": "type", "color": "#58A6FF"}, "tr": [0, 0.12, 0, 0, 0, 0, 1, 1, 1, 1]},
+                        {"name": "ring_glow", "parent": "root", "geo": {"type": "arc", "radius": 0.05, "tube": 0.004, "arc": 6.28}, "mat": {"type": "glow", "color": "#FFE89A"}, "tr": [0, 0.02, 0, 0, 0, 0, 1, 1, 1, 1]},
+                    ],
+                    "tracks": {}, "colors": {},
+                    "scalars": {"fov": [35.0], "focus": [1.0], "fstop": [5.6], "fx_energy": [1.0], "fx_color": [[1.0, 1.0, 1.0]]},
+                }))
+                expr = (
+                    "import bpy, json; ob = bpy.data.objects['spire']; vs = [v.co for v in ob.data.vertices]; "
+                    "print('PRISM_Y:' + json.dumps({'dy': max(v.y for v in vs) - min(v.y for v in vs), 'dx': max(v.x for v in vs) - min(v.x for v in vs)}))"
+                )
+                rb = subprocess.run(
+                    [blender_bin, "-b", "--factory-startup", "--python-exit-code", "1", "-P", str(SCRIPTS / "scene.py"), "--python-expr", expr, "--", "--samples", "1", "--scale", "10"],
+                    capture_output=True, text=True, env={**os.environ, "FILM": str(fdir3), "SKILL": str(SKILL)},
+                )
+                self.assertEqual(rb.returncode, 0, rb.stdout + rb.stderr)
+                dims = json.loads(next(x for x in rb.stdout.splitlines() if x.startswith("PRISM_Y:")).split("PRISM_Y:", 1)[1])
+                self.assertGreater(dims["dy"], 0.23, f"expected upright prism local Y span ~0.24 m, got {dims}")
+                self.assertLess(dims["dx"], 0.07, f"expected narrow prism local X span ~0.06 m, got {dims}")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

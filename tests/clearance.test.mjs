@@ -2518,3 +2518,200 @@ test("v0.8.25: lettering.facing auto-swaps (atPos, cameraSample) and validates f
   }
   assert.throws(() => facing([0, 0, 1], { bad: true }), /camera eye position/);
 });
+
+test("v0.8.26: picture.declare/put, explicit prop group, decor mini-screens, prism axis='y', and heroSelfClashes", async () => {
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+  const { spawnSync } = await import("node:child_process");
+  const { tmpdir } = await import("node:os");
+  const { join, resolve } = await import("node:path");
+  const { deflateRawSync } = await import("node:zlib");
+  const {
+    clearance,
+    solidClashes,
+    frameSlicesCard,
+    propBlocksCard,
+    flashCards,
+    tinyShowcaseCards,
+    coplanarCards,
+    heroSelfClashes,
+    describeHeroSelfClashes,
+  } = await import("../skills/creator-toy-intro/engine/lib/clearance.js");
+
+  const tmp = mkdtempSync(join(tmpdir(), "chrishkai-v0826-"));
+  try {
+    // 1) picture() & cutout() expose .declare, .put, .standY and propagate { decor, group } (in fresh FILM subprocess)
+    mkdirSync(join(tmp, "assets"), { recursive: true });
+    const pngHdr = Buffer.alloc(33);
+    pngHdr.writeUInt32BE(0x89504e47, 0);
+    pngHdr.writeUInt32BE(0x0d0a1a0a, 4);
+    pngHdr.writeUInt32BE(13, 8);
+    pngHdr.write("IHDR", 12, "ascii");
+    pngHdr.writeUInt32BE(400, 16);
+    pngHdr.writeUInt32BE(250, 20);
+    writeFileSync(join(tmp, "assets/lap.png"), pngHdr);
+    writeFileSync(join(tmp, "film.json"), JSON.stringify({ format: { fps: 30, duration: 2, size: [1920, 1080] } }));
+
+    const picUrl = new URL("../skills/creator-toy-intro/engine/lib/pictures.js", import.meta.url).href;
+    const sub = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const { picture, cutout } = await import(${JSON.stringify(picUrl)});
+         const declared = [], putLog = {};
+         const lapPic = picture("assets/lap.png", 0.044, { decor: true, group: "desk" });
+         const badgeCut = cutout("assets/lap.png", 0.06, { decor: true, group: "desk" });
+         lapPic.declare((o) => { declared.push(o); return o.name; }, "prop_lap_ui");
+         badgeCut.declare((o) => { declared.push(o); return o.name; }, "prop_badge");
+         lapPic.put((nm, tr) => { putLog.on = tr; }, "prop_lap_ui", [0, 0.08, 0.05], [0, 0, 0, 1], 1);
+         lapPic.put((nm, tr) => { putLog.off = tr; }, "prop_lap_ui", [0, 0.08, 0.05], [0, 0, 0, 1], 0);
+         console.log(JSON.stringify({ declared, standY: lapPic.standY(0), onS: putLog.on.s[0], offS: putLog.off.s[0], geo: lapPic.geo, mat: lapPic.mat }));`,
+      ],
+      { env: { ...process.env, FILM: resolve(tmp) }, encoding: "utf8" }
+    );
+    assert.equal(sub.status, 0, sub.stderr || sub.stdout);
+    const lapPic = JSON.parse(sub.stdout.trim());
+    assert.equal(lapPic.declared.length, 2);
+    assert.equal(lapPic.declared[0].decor, true);
+    assert.equal(lapPic.declared[0].group, "desk");
+    assert.ok(lapPic.standY > 0.01);
+    assert.ok(lapPic.onS > 0.05);
+    assert.ok(lapPic.offS <= 1.1e-4);
+
+    // 2) Explicit `group` merges multi-part compound props (`beat2_t1` + `beat2_t_col`) in solidClashes
+    const makeTowerAnim = (withGroup) => ({
+      fps: 30, sub: 1, frames: 20, samples: 20,
+      objects: [
+        { name: "beat2_t1", parent: "root", ...(withGroup ? { group: "spire" } : {}), geo: { type: "box", size: [0.10, 0.30, 0.10] }, mat: { type: "type", color: "#223046", emit: 0 }, tr: [0, 0.15, 0, ...QID, 1, 1, 1] },
+        { name: "beat2_t_col", parent: "root", ...(withGroup ? { group: "spire" } : {}), geo: { type: "box", size: [0.04, 0.30, 0.04] }, mat: { type: "type", color: "#58A6FF", emit: 0.2 }, tr: [0.035, 0.15, 0.035, ...QID, 1, 1, 1] },
+      ],
+      tracks: {
+        beat2_t1: [[0, 0, -0.2, 0, ...QID, 1, 1, 1], [10, 0, 0.15, 0, ...QID, 1, 1, 1], [19, 0, 0.15, 0, ...QID, 1, 1, 1]],
+        beat2_t_col: [[0, 0.035, 0.15, 0.035, ...QID, 1, 1, 1], [19, 0.035, 0.15, 0.035, ...QID, 1, 1, 1]],
+      },
+    });
+    assert.equal(solidClashes(makeTowerAnim(false)).length, 1, "without shared group, t1 vs t_col triggers solidClashes");
+    assert.equal(solidClashes(makeTowerAnim(true)).length, 0, "with shared group: 'spire', compound parts are grouped together");
+
+    // 3) `decor: true` mini prop screen & `glow` shockwave ring skip showcase-card warnings while keeping coplanarCards active
+    const UPRIGHT = [Math.SQRT1_2, 0, 0, Math.SQRT1_2];
+    const miniGeo = lapPic.geo;
+    const decorAnim = {
+      fps: 30, sub: 1, frames: 36, samples: 36,
+      scalars: { fov: Array(36).fill(30) },
+      objects: [
+        { name: "camera", parent: "root", camera: true, tr: [0, 0.16, 0.95, ...QID, 1, 1, 1] },
+        { name: "beat1_lap_lid", parent: "root", geo: { type: "roundBox", size: [0.052, 0.036, 0.004], radius: 0.001 }, mat: { type: "type", color: "#E8E0D0", emit: 0 }, tr: [0, 0.12, -0.002, ...QID, 1, 1, 1] },
+        { name: "beat1_lap_pic", parent: "root", decor: true, geo: miniGeo, mat: lapPic.mat, tr: [0, 0.12, 0, ...UPRIGHT, lapPic.geo.unitScale, lapPic.geo.unitScale, lapPic.geo.unitScale] },
+        { name: "beat1_desk_rim", parent: "root", geo: { type: "box", size: [0.08, 0.006, 0.01] }, mat: { type: "type", color: "#C92B1F", emit: 0 }, tr: [0, 0.12, 0.03, ...QID, 1, 1, 1] },
+        { name: "beat1_seal_ring", parent: "root", geo: { type: "arc", radius: 0.05, tube: 0.008, arc: 6.28 }, mat: { type: "glow", color: "#FFE89A", strength: 1.5 }, tr: [0, 0.12, 0.06, ...QID, 1, 1, 1] },
+        { name: "beat1_main_card", parent: "root", geo: { type: "uiBox", rect: [-200, -125, 400, 250], uvRect: [0, 0, 400, 250], img: { image: "assets/lap.png", w: 400, h: 250 }, thickness: 0.002, unitScale: 0.7 }, mat: lapPic.mat, tr: [0.22, 0.20, 0, ...UPRIGHT, 0.7, 0.7, 0.7] },
+      ],
+      tracks: {
+        camera: [[0, 0, 0.16, 0.95, ...QID, 1, 1, 1], [35, 0, 0.16, 0.95, ...QID, 1, 1, 1]],
+        beat1_lap_pic: [[0, 0, -2, 0, ...UPRIGHT, 1e-4, 1e-4, 1e-4], [5, 0, -2, 0, ...UPRIGHT, 1e-4, 1e-4, 1e-4], [6, 0, 0.12, 0, ...UPRIGHT, lapPic.geo.unitScale, lapPic.geo.unitScale, lapPic.geo.unitScale], [22, 0, 0.12, 0, ...UPRIGHT, lapPic.geo.unitScale, lapPic.geo.unitScale, lapPic.geo.unitScale], [23, 0, -2, 0, ...UPRIGHT, 1e-4, 1e-4, 1e-4], [35, 0, -2, 0, ...UPRIGHT, 1e-4, 1e-4, 1e-4]],
+        beat1_seal_ring: [[0, 0, 0.12, 0.06, ...QID, 1, 1, 1], [35, 0, 0.12, 0.06, ...QID, 1, 1, 1]],
+      },
+    };
+    assert.equal(frameSlicesCard(decorAnim).length, 0);
+    assert.equal(propBlocksCard(decorAnim).length, 0, "decor mini-screen and glow shockwave ring must not trigger propBlocksCard");
+    assert.equal(flashCards(decorAnim).length, 0);
+    assert.equal(tinyShowcaseCards(decorAnim).length, 0);
+    assert.equal(coplanarCards(decorAnim).length, 1, "coplanarCards must still catch a decor laptop screen flush with its lid");
+
+    // 4) Upright prism (`axis: "y"`) tests narrow XZ radius (0.03 m) and tall Y height (0.24 m -> ±0.12 m)
+    const makePillarAnim = (heroX) => ({
+      fps: 30, sub: 1, frames: 12, samples: 12,
+      objects: [
+        { name: "hero", parent: "root", tr: [heroX, 0, 0, ...QID, 1, 1, 1] },
+        { name: "hero_body", parent: "hero", geo: { type: "ellipsoid", r: [0.02, 0.03, 0.02] }, tr: [0, 0.09, 0, ...QID, 1, 1, 1] },
+        { name: "pillar", parent: "root", geo: { type: "prism", axis: "y", sides: 8, r: 0.03, depth: 0.24, bevel: 0.001 }, mat: { type: "type", color: "#334155", emit: 0 }, tr: [0, 0.12, 0, ...QID, 1, 1, 1] },
+      ],
+      tracks: { hero: [[0, heroX, 0, 0, ...QID, 1, 1, 1], [11, heroX, 0, 0, ...QID, 1, 1, 1]] },
+    });
+    assert.equal(clearance(makePillarAnim(0.07)).contacts.length, 0, "standing 7 cm beside a 3 cm-radius upright axis='y' prism is clear");
+    assert.ok(clearance(makePillarAnim(0.01)).contacts.length >= 1, "standing inside a tall upright axis='y' prism at y=0.09 m is caught");
+
+    // 5) heroSelfClashes catches hand piercing into sculpted `.npz` (`mesh`) head while passing outward wave
+    function makeZipStore(entries) {
+      const locals = [], centrals = [];
+      let offset = 0;
+      for (const { name, data } of entries) {
+        const nb = Buffer.from(name, "utf8");
+        const raw = deflateRawSync(data);
+        const lh = Buffer.alloc(30 + nb.length);
+        lh.writeUInt32LE(0x04034b50, 0);
+        lh.writeUInt16LE(20, 4);
+        lh.writeUInt16LE(8, 8);
+        lh.writeUInt32LE(raw.length, 18);
+        lh.writeUInt32LE(data.length, 22);
+        lh.writeUInt16LE(nb.length, 26);
+        nb.copy(lh, 30);
+        locals.push(lh, raw);
+        const ch = Buffer.alloc(46 + nb.length);
+        ch.writeUInt32LE(0x02014b50, 0);
+        ch.writeUInt16LE(20, 4);
+        ch.writeUInt16LE(20, 6);
+        ch.writeUInt16LE(8, 10);
+        ch.writeUInt32LE(raw.length, 20);
+        ch.writeUInt32LE(data.length, 24);
+        ch.writeUInt16LE(nb.length, 28);
+        ch.writeUInt32LE(offset, 42);
+        nb.copy(ch, 46);
+        centrals.push(ch);
+        offset += lh.length + raw.length;
+      }
+      const cd = Buffer.concat(centrals);
+      const eocd = Buffer.alloc(22);
+      eocd.writeUInt32LE(0x06054b50, 0);
+      eocd.writeUInt16LE(entries.length, 8);
+      eocd.writeUInt16LE(entries.length, 10);
+      eocd.writeUInt32LE(cd.length, 12);
+      eocd.writeUInt32LE(offset, 16);
+      return Buffer.concat([...locals, cd, eocd]);
+    }
+    function makeNpyFloat32(floats, rows) {
+      const descr = `{'descr': '<f4', 'fortran_order': False, 'shape': (${rows}, 3), }`;
+      const pad = 64 - ((10 + descr.length + 1) % 64);
+      const hdrStr = descr + " ".repeat(pad) + "\n";
+      const hdr = Buffer.alloc(10 + hdrStr.length);
+      hdr.write("\x93NUMPY\x01\x00", 0, "latin1");
+      hdr.writeUInt16LE(hdrStr.length, 8);
+      hdr.write(hdrStr, 10, "ascii");
+      const body = Buffer.from(new Float32Array(floats).buffer);
+      return Buffer.concat([hdr, body]);
+    }
+    const sphereVerts = [];
+    for (let iu = 0; iu < 16; iu++) {
+      const ph = (iu / 16) * Math.PI * 2;
+      for (let iv = 1; iv < 12; iv++) {
+        const th = (iv / 12) * Math.PI;
+        sphereVerts.push(0.032 * Math.sin(th) * Math.cos(ph), 0.090 + 0.030 * Math.cos(th), 0.030 * Math.sin(th) * Math.sin(ph));
+      }
+    }
+    mkdirSync(join(tmp, "build/toy"), { recursive: true });
+    writeFileSync(join(tmp, "build/toy/head.npz"), makeZipStore([{ name: "verts.npy", data: makeNpyFloat32(sphereVerts, sphereVerts.length / 3) }]));
+
+    const makeSelfAnim = (handPos) => ({
+      fps: 30, sub: 1, frames: 18, samples: 18,
+      objects: [
+        { name: "hero", parent: "root", tr: [0, 0, 0, ...QID, 1, 1, 1] },
+        { name: "hero_head", parent: "hero", geo: { type: "mesh", file: "build/toy/head.npz" }, tr: [0, 0, 0, ...QID, 1, 1, 1] },
+        { name: "hero_handL", parent: "hero", geo: { type: "ellipsoid", r: [0.006, 0.006, 0.006] }, tr: [...handPos, ...QID, 1, 1, 1] },
+      ],
+      tracks: {
+        hero: [[0, 0, 0, 0, ...QID, 1, 1, 1], [17, 0, 0, 0, ...QID, 1, 1, 1]],
+        hero_handL: [[0, ...handPos, ...QID, 1, 1, 1], [17, ...handPos, ...QID, 1, 1, 1]],
+      },
+    });
+    const badSelf = describeHeroSelfClashes(heroSelfClashes(makeSelfAnim([0.005, 0.090, 0.014]), { file: (p) => join(tmp, p) }));
+    assert.equal(badSelf.length, 1);
+    assert.match(badSelf[0].text, /toy handL pierces into toy head/);
+    assert.ok(badSelf[0].depthMm >= 12);
+
+    const okSelf = heroSelfClashes(makeSelfAnim([0.048, 0.102, 0.020]), { file: (p) => join(tmp, p) });
+    assert.equal(okSelf.length, 0, "outward chibi wave stays clear of sculpted head");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

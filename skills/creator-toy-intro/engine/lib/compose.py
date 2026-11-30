@@ -65,8 +65,12 @@ class Real:
         ps = [midi(p) if isinstance(p, str) else p for p in pitches]
         return self.real.chord(inst, ps, dur, vel=vel, strum=strum, **kw)
 
-    def room(self, x, size=0.5, mix=0.2):
-        return self.S.room(x, size=size, mix=mix)
+    def room(self, x, size=0.5, mix=0.2, *, wet=None, sr=None, **kw):
+        if isinstance(size, (int, float, np.integer, np.floating)) and size > 4.0:
+            size = 0.5  # ignore sample-rate mistakenly passed as 2nd positional arg (e.g. R.room(out, ctx.sr, wet=0.14))
+        if wet is not None:
+            mix = wet
+        return self.S.room(x, size=float(size), mix=float(mix), **kw)
 
 
 def context(TL, F, synth, sr, n, dur, story_pieces):
