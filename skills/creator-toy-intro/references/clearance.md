@@ -142,5 +142,8 @@ When fixing a prop or card clash:
   negative pain-point headline lingers past its reading floor over newly revealed
   payoff cards (`lingeringPainHeadlines`, while exempting positive solution/testing
   compounds like `踩坑实测` / `避坑` / `省钱通路`), warns when a standalone showcase
-  picture card flashes for `< 1.15 s` and vanishes mid-beat (`flashCards`), and warns when celebration sparks
+  picture card flashes for `< 1.15 s` and vanishes mid-beat (`flashCards`), warns when a beat's settled showcase
+  picture cards all sit shrunk below `< 18.5%` of frame width in 16:9 (`< 30%` in 9:16) so cover titles and metrics
+  become unreadable thumbnails (`tinyShowcaseCards`), warns when a picture card covers `>= 45%` of a background sky
+  motif such as a crescent moon or sun (`cardCoversBackdropProp`), and warns when celebration sparks
   streak in front of the settled toy's eyes.

@@ -293,7 +293,7 @@ def material(spec):
         p = principled(nt, "#050506", 0.2, 0.4, coat=0.8, coat_rough=0.05)
         t = tex_node(nt, image(spec["image"]), "REPEAT")
         L.new(t.outputs["Color"], p.inputs["Emission Color"])
-        p.inputs["Emission Strength"].default_value = spec["strength"]
+        p.inputs["Emission Strength"].default_value = float(spec.get("strength", 1.0))
         L.new(p.outputs["BSDF"], out.inputs["Surface"])
         g, gnt, gout = new_mat(kind + "_side_" + str(len(mats)))
         if spec.get("sides"):  # the 万 plate: glossy glass like the housing
@@ -312,7 +312,7 @@ def material(spec):
             coat_rough=float(spec.get("coatRough", 0.05)),
         )
         p.inputs["Emission Color"].default_value = rgba(spec["color"])
-        p.inputs["Emission Strength"].default_value = spec["emit"]
+        p.inputs["Emission Strength"].default_value = float(spec.get("emit", 0.0))
         if spec.get("glass") or spec.get("shine"):  # crystal lettering, as a logo's glassy facets: a hard shine (and light through it)
             p.inputs["Transmission Weight"].default_value = spec.get("glass") or 0.0
             p.inputs["Roughness"].default_value = 0.03
@@ -1237,11 +1237,45 @@ if spec:
     for part in spec.split(","):
         a, _, b = part.partition("-")
         frames += list(range(int(a), int(b or a) + 1))
-    # --resume: fresh frames rendered after build/anim.json stay (crash recovery); stale frames from an older anim.json re-render
+    # --resume: fresh intact frames rendered after build/anim.json stay (crash recovery); truncated or stale frames re-render
     anim_mtime = (ROOT / "build/anim.json").stat().st_mtime if (ROOT / "build/anim.json").exists() else 0.0
+    hero_mtime = (ROOT / "build/hero.json").stat().st_mtime if (ROOT / "build/hero.json").exists() else 0.0
+    base_mtime = max(anim_mtime, hero_mtime)
+    want_w = max(1, (scene.render.resolution_x * scene.render.resolution_percentage) // 100)
+    want_h = max(1, (scene.render.resolution_y * scene.render.resolution_percentage) // 100)
+
+    def _png_intact(p):
+        try:
+            st = p.stat()
+            if st.st_size < 57:
+                return False
+            with open(p, "rb") as fh:
+                head = fh.read(24)
+                if len(head) < 24 or head[:8] != b"\x89PNG\r\n\x1a\n" or head[12:16] != b"IHDR":
+                    return False
+                w = int.from_bytes(head[16:20], "big")
+                h = int.from_bytes(head[20:24], "big")
+                if w != want_w or h != want_h:
+                    return False
+                fh.seek(max(0, st.st_size - 32))
+                return b"\x00\x00\x00\x00IEND\xaeB`\x82" in fh.read(32)
+        except OSError:
+            return False
+
+    if "--resume" in argv:
+        corrupt = []
+        for f in frames:
+            p = OUT / f"{f:04d}.png"
+            if p.exists() and not _png_intact(p):
+                p.unlink(missing_ok=True)
+                corrupt.append(f)
+        if corrupt:
+            print(f"invalidating {len(corrupt)} truncated/mismatched frame(s) in {OUT.name}/", flush=True)
+
     def _is_fresh(f_idx):
         p = OUT / f"{f_idx:04d}.png"
-        return p.exists() and p.stat().st_mtime >= anim_mtime - 0.05
+        return p.exists() and p.stat().st_mtime >= base_mtime - 0.05
+
     stale = [f for f in frames if "--resume" in argv and (OUT / f"{f:04d}.png").exists() and not _is_fresh(f)]
     if stale:
         print(f"invalidating {len(stale)} stale frame(s) in {OUT.name}/ older than build/anim.json", flush=True)

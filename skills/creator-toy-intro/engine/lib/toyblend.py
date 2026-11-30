@@ -262,11 +262,14 @@ def part_mesh(name, g, root):
     if t == "tube":
         return tube_mesh(name, g["pts"], g["radii"])
     if t == "prism":
-        return prism_mesh(name, g["sides"], g["r"], g["depth"], g["bevel"])
+        r = g.get("r", g.get("radius"))
+        if r is None:
+            raise KeyError(f'prism "{name}" needs "r" (or "radius")')
+        return prism_mesh(name, int(g.get("sides", 6)), float(r), float(g.get("depth", 0.01)), float(g.get("bevel", 0.002)))
     if t == "loop":
         return loop_mesh(name, g["pts"], g["radii"])
     if t == "plate":
-        return plate_mesh(name, g.get("w"), g.get("d"), g["t"], g.get("corner"), g["bevel"], g.get("uv"), g.get("outline"))
+        return plate_mesh(name, g.get("w"), g.get("d"), g["t"], g.get("corner"), g.get("bevel", 0.001), g.get("uv"), g.get("outline"))
     if t == "mesh":
         return file_mesh(name, root / g["file"])
     raise ValueError(t)

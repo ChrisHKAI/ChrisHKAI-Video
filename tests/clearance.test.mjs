@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { clearance, describe, solidClashes, describeClashes, labelOverlaps, describeLabelOverlaps, lineOverlaps, describeLineOverlaps, edgeCrops, describeEdgeCrops, fastReveal, floatingSmallLetters, describeFloatingLetters, armLiftLimit, offStageHero, describeOffStageHero, offStageObjects, describeOffStageObjects, oversizedUiBoxes, describeOversizedUiBoxes, movieWraps, describeMovieWraps, cardScreenOverlaps, describeCardScreenOverlaps, heroFaceOcclusions, describeHeroFaceOcclusions, confettiOverText, describeConfettiOverText, lineBackdropClashes, describeLineBackdropClashes, propCoversToyBody, describePropCoversToyBody, heroStreaksOverText, describeHeroStreaksOverText, edgeOnCards, describeEdgeOnCards, pedestalSideClashes, describePedestalSideClashes, cardBezelMismatches, describeCardBezelMismatches, frameSlicesCard, describeFrameSlicesCard, sparksOverHeroFace, describeSparksOverHeroFace, plaqueInControlsZone, describePlaqueInControlsZone, preCutHeroGap, describePreCutHeroGap, propBlocksCard, describePropBlocksCard, floatingCtaBase, describeFloatingCtaBase, ctaPropBlocksLabels, describeCtaPropBlocksLabels, emptyCutFrames, describeEmptyCutFrames, coplanarCards, describeCoplanarCards, buriedCompoundCores, describeBuriedCompoundCores, lingeringPainHeadlines, describeLingeringPainHeadlines, flashCards, describeFlashCards, restBounds } from "../skills/creator-toy-intro/engine/lib/clearance.js";
+import { clearance, describe, solidClashes, describeClashes, labelOverlaps, describeLabelOverlaps, lineOverlaps, describeLineOverlaps, edgeCrops, describeEdgeCrops, fastReveal, floatingSmallLetters, describeFloatingLetters, armLiftLimit, offStageHero, describeOffStageHero, offStageObjects, describeOffStageObjects, oversizedUiBoxes, describeOversizedUiBoxes, movieWraps, describeMovieWraps, cardScreenOverlaps, describeCardScreenOverlaps, heroFaceOcclusions, describeHeroFaceOcclusions, confettiOverText, describeConfettiOverText, lineBackdropClashes, describeLineBackdropClashes, propCoversToyBody, describePropCoversToyBody, heroStreaksOverText, describeHeroStreaksOverText, edgeOnCards, describeEdgeOnCards, pedestalSideClashes, describePedestalSideClashes, cardBezelMismatches, describeCardBezelMismatches, frameSlicesCard, describeFrameSlicesCard, sparksOverHeroFace, describeSparksOverHeroFace, plaqueInControlsZone, describePlaqueInControlsZone, preCutHeroGap, describePreCutHeroGap, propBlocksCard, describePropBlocksCard, floatingCtaBase, describeFloatingCtaBase, ctaPropBlocksLabels, describeCtaPropBlocksLabels, emptyCutFrames, describeEmptyCutFrames, coplanarCards, describeCoplanarCards, buriedCompoundCores, describeBuriedCompoundCores, lingeringPainHeadlines, describeLingeringPainHeadlines, flashCards, describeFlashCards, tinyShowcaseCards, describeTinyShowcaseCards, cardCoversBackdropProp, describeCardCoversBackdropProp, restBounds } from "../skills/creator-toy-intro/engine/lib/clearance.js";
 import { qEuler, qFlat, qRot } from "../skills/creator-toy-intro/engine/lib/quat.js";
 import { line, declareLine, putLine, facing, eyePoint } from "../skills/creator-toy-intro/engine/lib/lettering.js";
 import * as xDesktop from "../skills/creator-toy-intro/themes/x-desktop/page.js";
@@ -2451,4 +2451,55 @@ test("v0.8.23: flashCards catches blink-and-miss story cards, kit.hop returns po
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("v0.8.24: tinyShowcaseCards, cardCoversBackdropProp, and prism radius alias", () => {
+  const fps = 30, frames = 90; // 3.0 s
+  const cardGeo = { type: "uiBox", rect: [-600, -337.5, 1200, 675], uvRect: [0, 0, 1200, 675], thickness: 0.002 };
+  const moonRings = [[[-0.08, -0.08], [0.08, -0.08], [0.08, 0.08], [-0.08, 0.08]]];
+
+  // 1) 3 shrunk showcase cards (~14% frame width at scale 0.12, z=0, cam z=1.05) trigger tinyShowcaseCards;
+  //    beat2_c3_pic sitting right in front of beat2_sky_crescent triggers cardCoversBackdropProp!
+  const animShrunk = {
+    fps,
+    sub: 1,
+    frames,
+    samples: frames,
+    scalars: { fov: Array(frames).fill(30) },
+    objects: [
+      { name: "camera", parent: "root", camera: true, tr: [0, 0.25, 1.05, 0, 0, 0, 1, 1, 1, 1] },
+      { name: "beat2_sky_crescent", parent: "root", geo: { type: "curve", rings: moonRings, depth: 0.01 }, tr: [0.22, 0.30, -0.25, 0, 0, 0, 1, 1, 1, 1] },
+      { name: "beat2_c1_pic", parent: "root", geo: cardGeo, mat: { type: "ui", image: "assets/c1.jpg" }, tr: [-0.22, 0.24, 0, ...UPRIGHT, 0.12, 0.12, 0.12] },
+      { name: "beat2_c2_pic", parent: "root", geo: cardGeo, mat: { type: "ui", image: "assets/c2.jpg" }, tr: [0, 0.24, 0, ...UPRIGHT, 0.12, 0.12, 0.12] },
+      { name: "beat2_c3_pic", parent: "root", geo: cardGeo, mat: { type: "ui", image: "assets/c3.jpg" }, tr: [0.22, 0.30, 0, ...UPRIGHT, 0.12, 0.12, 0.12] },
+    ],
+    tracks: {
+      camera: [[0, 0, 0.25, 1.05, 0, 0, 0, 1, 1, 1, 1], [frames - 1, 0, 0.25, 1.05, 0, 0, 0, 1, 1, 1, 1]],
+    },
+  };
+  const tiny = describeTinyShowcaseCards(tinyShowcaseCards(animShrunk));
+  assert.equal(tiny.length, 1);
+  assert.match(tiny[0].text, /span only 14% of frame width/);
+
+  const moonCovered = describeCardCoversBackdropProp(cardCoversBackdropProp(animShrunk));
+  assert.equal(moonCovered.length, 1);
+  assert.equal(moonCovered[0].card, "beat2_c3_pic");
+  assert.equal(moonCovered[0].motif, "beat2_sky_crescent");
+
+  // 2) Enlarged showcase cards (~24% frame width) + companion PiP beside a 40% hero screen + cleared moon -> 0 warnings!
+  const animClean = {
+    ...animShrunk,
+    objects: [
+      { name: "camera", parent: "root", camera: true, tr: [0, 0.25, 1.05, 0, 0, 0, 1, 1, 1, 1] },
+      { name: "beat2_sky_crescent", parent: "root", geo: { type: "curve", rings: moonRings, depth: 0.01 }, tr: [0.22, 0.46, -0.25, 0, 0, 0, 1, 1, 1, 1] },
+      { name: "beat2_c1_pic", parent: "root", geo: cardGeo, mat: { type: "ui", image: "assets/c1.jpg" }, tr: [-0.24, 0.20, 0, ...UPRIGHT, 0.21, 0.21, 0.21] },
+      { name: "beat2_pip_pic", parent: "root", geo: cardGeo, mat: { type: "ui", image: "assets/pip.jpg" }, tr: [0.24, 0.20, 0, ...UPRIGHT, 0.12, 0.12, 0.12] },
+    ],
+  };
+  assert.equal(tinyShowcaseCards(animClean).length, 0);
+  assert.equal(cardCoversBackdropProp(animClean).length, 0);
+
+  // 3) prism using `radius` instead of `r` computes finite restBounds & 3D solid clearance cleanly
+  const bounds = restBounds([{ name: "hat_gem", shape: "prism", sides: 3, radius: 0.03, depth: 0.01 }], [{ p: [0, 0.1, 0], q: QID, s: [1, 1, 1] }]);
+  assert.ok(Number.isFinite(bounds.lo[0]) && bounds.hi[0] >= 0.029, `expected finite prism radius bounds, got ${JSON.stringify(bounds)}`);
 });

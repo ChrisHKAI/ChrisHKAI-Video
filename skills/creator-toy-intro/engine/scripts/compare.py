@@ -98,10 +98,13 @@ def stats(im):
     return {"bright": round(float(luma.mean()), 1), "contrast": round(float(luma.std()), 1), "colour": round(float(colour), 1)}
 
 
-def nearest(t, fps):
+def nearest(t, fps, folder=None):
     """The rendered frame nearest t (within half a second), or None."""
+    src = folder if folder is not None else SRC
+    if not src.exists():
+        return None
     best = None
-    for f in SRC.glob("*.png"):
+    for f in src.glob("*.png"):
         if not f.stem.isdigit():
             continue
         d = abs((int(f.stem) - 1) / fps - t)
@@ -121,18 +124,32 @@ def main():
     d = ImageDraw.Draw(sheet)
     for c, name in enumerate(["this film"] + REFS):
         d.text((pad + c * (W + pad), 10), name, fill=(240, 240, 240))
-    numbers, missing = {}, []
+    previs_dir = FILM / "build/previs"
+    is_partial_src = SRC.resolve() != previs_dir.resolve() and SRC.exists() and any(SRC.glob("*.png"))
+    numbers, missing, from_previs = {}, [], set()
     for r, kind in enumerate(KINDS):
         y = head + r * (H + 44 + pad)
         row = {}
         for c, name in enumerate(["this film"] + REFS):
             x = pad + c * (W + pad)
-            path = nearest(at[kind], fps) if c == 0 else ref_still(name, kind)
+            used_fallback = False
+            if c == 0:
+                path = nearest(at[kind], fps, SRC)
+                if path is None and is_partial_src:
+                    fb = nearest(at[kind], fps, previs_dir)
+                    if fb is not None:
+                        path, used_fallback = fb, True
+                        from_previs.add(kind)
+            else:
+                path = ref_still(name, kind)
             if path is None or not path.exists():
                 d.rectangle([x, y, x + W, y + H], outline=(120, 60, 60))
                 if c == 0:
-                    missing.append(round(at[kind] * fps) + 1)
-                    d.text((x + 12, y + H // 2), f"not rendered: frame {missing[-1]} ({at[kind]:.1f} s)", fill=(230, 120, 120))
+                    if is_partial_src:
+                        d.text((x + 12, y + H // 2), f"outside {SRC.name}: frame {round(at[kind] * fps) + 1} ({at[kind]:.1f} s)", fill=(160, 160, 168))
+                    else:
+                        missing.append(round(at[kind] * fps) + 1)
+                        d.text((x + 12, y + H // 2), f"not rendered: frame {missing[-1]} ({at[kind]:.1f} s)", fill=(230, 120, 120))
                 else:
                     d.text((x + 12, y + H // 2), f"no still: {path.name}", fill=(230, 120, 120))
                 continue
@@ -141,7 +158,8 @@ def main():
             sheet.paste(im, (x + (W - im.width) // 2, y + (H - im.height) // 2))
             s = stats(im)
             row[name] = s
-            d.text((x, y + H + 4), f"{LABEL[kind]}" + (f"  {at[kind]:.1f} s" if c == 0 else ""), fill=(200, 200, 200))
+            tag = " (previs)" if (c == 0 and used_fallback) else ""
+            d.text((x, y + H + 4), f"{LABEL[kind]}" + (f"  {at[kind]:.1f} s{tag}" if c == 0 else ""), fill=(200, 200, 200))
             d.text((x, y + H + 22), f"bright {s['bright']:.0f}  contrast {s['contrast']:.0f}  colour {s['colour']:.0f}", fill=(150, 150, 150))
         numbers[kind] = row
     OUT.parent.mkdir(parents=True, exist_ok=True)
@@ -160,6 +178,8 @@ def main():
     darkest = min((v for v in covers.values() if v is not None), default=None)
     # where this film's numbers fall outside the references' own range, said in a line each
     for kind, row in numbers.items():
+        if kind in from_previs:
+            continue
         me = row.get("this film")
         refs = [row[n] for n in REFS if n in row]
         if not me or not refs:

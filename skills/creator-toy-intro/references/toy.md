@@ -104,12 +104,24 @@ look-dev and the film render on the same light paths (`engine/lib/look.py`
 FILM=<film> python3 <skill>/engine/scripts/import-sculpt.py <sculpt folder> --manifest <name>.json
 ```
 
-Mesh at about 0.4 mm voxels while shaping (seconds), 0.25 mm for the film.
+Mesh at about 0.4 mm voxels while shaping (seconds), 0.25 mm for the film (for
+large full-head hoods or helmets over hair, ~0.7–0.75 mm keeps vertex counts
+lean without losing vinyl smoothness).
 When vertex-painting multi-colour sculpts (dark animal ears on a white head, a
 collar trim, or rolled sleeve cuffs on a tunic), mask colours by querying the
 signed distance to that exact SDF primitive (`d_ear < 0.0015`, `d_cuff < 0.0012`)
 rather than flat world `y`/`z` coordinate thresholds—axis cutoffs leave pale
 unpainted rims around curved ears or bleed tunic dye onto rolled cuffs.
+For chibi / hooded characters:
+- cut a hood's face window cleanly (`smooth_sub`) rather than wrapping a thick
+  protruding `tube` rim across the forehead arch, which casts a shadow over
+  bangs and reads like a brow bar from the front;
+- `import-sculpt.py` maps `eye.png` onto `material: "eye"` meshes across
+  `x ∈ [-4.6, +4.6] mm` and `z ∈ [-5.0, +5.0] mm`: paint skin-tone upper lid
+  above a curved upper lash arch over a vertical oval iris so chibi eyes never
+  read as round white-sclera doll spheres;
+- angle waist-bow ribbons slightly forward (`-y` in Blender sculpt space) as
+  they hang down so flaring pleated skirts do not swallow the ribbon tails.
 
 ## The signature move
 

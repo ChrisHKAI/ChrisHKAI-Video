@@ -145,11 +145,11 @@ def diff_frames(old, new):
 
 
 def _object_media(obj):
-    """Media file paths referenced by an anim.json object (textures or movie clips, including pre-remux movieSource)."""
+    """Media or mesh file paths referenced by an anim.json object (textures, movie clips, or sculpted .npz meshes)."""
     paths = []
     mat = obj.get("mat") or {}
     geo = obj.get("geo") or {}
-    for p in (mat.get("image"), mat.get("movie"), mat.get("movieSource"), (geo.get("img") or {}).get("image")):
+    for p in (mat.get("image"), mat.get("movie"), mat.get("movieSource"), (geo.get("img") or {}).get("image"), geo.get("file")):
         if isinstance(p, str) and p:
             paths.append(p.replace("\\", "/"))
     return paths

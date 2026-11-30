@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { film, FILM, fromFilm, fromSkill, TEMPLATE, fromTemplate, importTemplate } from "../lib/film.js";
 import { numberProvenanceIssues, resolveDirection } from "../lib/research.js";
 import { storyTestIssues } from "../lib/story-test.js";
-import { clearance, describe, solidClashes, describeClashes, labelOverlaps, describeLabelOverlaps, lineOverlaps, describeLineOverlaps, edgeCrops, describeEdgeCrops, sunkLetters, fastReveal, floatingSmallLetters, describeFloatingLetters, offStageHero, describeOffStageHero, offStageObjects, describeOffStageObjects, oversizedUiBoxes, describeOversizedUiBoxes, movieWraps, describeMovieWraps, cardScreenOverlaps, describeCardScreenOverlaps, heroFaceOcclusions, describeHeroFaceOcclusions, confettiOverText, describeConfettiOverText, lineBackdropClashes, describeLineBackdropClashes, propCoversToyBody, describePropCoversToyBody, heroStreaksOverText, describeHeroStreaksOverText, edgeOnCards, describeEdgeOnCards, pedestalSideClashes, describePedestalSideClashes, cardBezelMismatches, describeCardBezelMismatches, frameSlicesCard, describeFrameSlicesCard, sparksOverHeroFace, describeSparksOverHeroFace, plaqueInControlsZone, describePlaqueInControlsZone, preCutHeroGap, describePreCutHeroGap, propBlocksCard, describePropBlocksCard, floatingCtaBase, describeFloatingCtaBase, ctaPropBlocksLabels, describeCtaPropBlocksLabels, emptyCutFrames, describeEmptyCutFrames, coplanarCards, describeCoplanarCards, buriedCompoundCores, describeBuriedCompoundCores, lingeringPainHeadlines, describeLingeringPainHeadlines, flashCards, describeFlashCards } from "../lib/clearance.js";
+import { clearance, describe, solidClashes, describeClashes, labelOverlaps, describeLabelOverlaps, lineOverlaps, describeLineOverlaps, edgeCrops, describeEdgeCrops, sunkLetters, fastReveal, floatingSmallLetters, describeFloatingLetters, offStageHero, describeOffStageHero, offStageObjects, describeOffStageObjects, oversizedUiBoxes, describeOversizedUiBoxes, movieWraps, describeMovieWraps, cardScreenOverlaps, describeCardScreenOverlaps, heroFaceOcclusions, describeHeroFaceOcclusions, confettiOverText, describeConfettiOverText, lineBackdropClashes, describeLineBackdropClashes, propCoversToyBody, describePropCoversToyBody, heroStreaksOverText, describeHeroStreaksOverText, edgeOnCards, describeEdgeOnCards, pedestalSideClashes, describePedestalSideClashes, cardBezelMismatches, describeCardBezelMismatches, frameSlicesCard, describeFrameSlicesCard, sparksOverHeroFace, describeSparksOverHeroFace, plaqueInControlsZone, describePlaqueInControlsZone, preCutHeroGap, describePreCutHeroGap, propBlocksCard, describePropBlocksCard, floatingCtaBase, describeFloatingCtaBase, ctaPropBlocksLabels, describeCtaPropBlocksLabels, emptyCutFrames, describeEmptyCutFrames, coplanarCards, describeCoplanarCards, buriedCompoundCores, describeBuriedCompoundCores, lingeringPainHeadlines, describeLingeringPainHeadlines, flashCards, describeFlashCards, tinyShowcaseCards, describeTinyShowcaseCards, cardCoversBackdropProp, describeCardCoversBackdropProp } from "../lib/clearance.js";
 
 const canonical = (v) => Array.isArray(v) ? v.map(canonical) : (v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])])) : v);
 const filmSceneHash = (f) => { const { step: _step, ...rest } = f ?? {}; return createHash("sha256").update(JSON.stringify(canonical(rest))).digest("hex"); };
@@ -49,6 +49,7 @@ if (!toy) {
     if (!J[p.group]) say("bad", `toy part "${p.name}" is in group "${p.group}", which is not a joint`, `"group": one of ${Object.keys(J).join(", ")}`);
     if (!SHAPES.includes(p.shape)) say("bad", `toy part "${p.name}" has an unknown shape "${p.shape}"`, `one of ${SHAPES.join(", ")}`);
     if ((p.shape === "tube" || p.shape === "loop") && !(p.pts?.length >= 2 && p.radii?.length)) say("bad", `toy part "${p.name}" (${p.shape}) needs "pts" (its path) and "radii"`);
+    if (p.shape === "prism" && p.r == null && p.radius == null) say("bad", `toy part "${p.name}" (prism) needs "r" (or "radius")`);
     if (p.mat && !["paint", "shine"].includes(p.mat) && toy.colors && !toy.colors[p.mat]) say("bad", `toy part "${p.name}" is coloured "${p.mat}", which toy.json "colors" does not define`, `add "${p.mat}": "#rrggbb" to "colors"`);
   }
   say("ok", `the toy: ${(toy.parts ?? []).length} parts on ${Object.keys(J).length} joints (${Object.keys(J).join(", ")})`);
@@ -95,7 +96,7 @@ if (past("research")) {
         // rather than re-applied: apply-research rewrites story.segments, a film's hand-made ones too
         const was = film.story?.direction ?? {}, now = direction ?? {};
         const diff = [...new Set([...Object.keys(was), ...Object.keys(now)])].filter((k) => JSON.stringify(was[k]) !== JSON.stringify(now[k]));
-        say("bad", `the chosen story direction in film.json differs from research/facts.json's (${diff.join(", ") || "its order"})`, "make the same change on both sides (film.json story.direction and the direction in research/facts.json); apply-research again only for a new direction: it rewrites story.segments");
+        say("bad", `the chosen story direction in film.json differs from research/facts.json's (${diff.join(", ") || "its order"})`, 'make the same change on both sides, or sync film.json → facts.json & re-sign in one step: node <skill>/engine/scripts/story-test.mjs <film> --sync-from-film --resign "why the review still holds" (apply-research only for a new direction: it rewrites story.segments)');
       }
       // the story test is advice: worth a look, never a stop
       for (const issue of storyTestIssues(facts, json("research/story-test.json"))) say("warn", issue, "references/story-test.md");
@@ -181,7 +182,13 @@ if (past("toy") && toy && film.profile) {
         }
       }
     }
-    // every picture or movie the scene opens
+    // every picture, movie, geometry spec and material the scene opens
+    for (const o of objects) {
+      const g = o.geo, m = o.mat;
+      if (g?.type === "prism" && g.r == null && g.radius == null) say("bad", `object "${o.name}" (prism) needs "r" (or "radius")`, 'pass { type: "prism", sides: 6, r: 0.03, depth: 0.01 }');
+      if (m?.type === "type" && m.color == null) say("bad", `object "${o.name}" (type material) needs "color"`, 'pass { type: "type", color: [r, g, b], emit: 0 }');
+      if (m?.type === "screen" && !m.image) say("bad", `object "${o.name}" (screen material) needs "image"`, 'pass { type: "screen", image: "assets/...", strength: 1 }');
+    }
     const images = new Set(objects.flatMap((o) => [o.mat?.image, o.mat?.movie, o.geo?.img?.image]).filter(Boolean));
     if (objects.some((o) => o.mat?.type === "cover")) ["assets/cover-wall.png", "assets/cover-full.png"].forEach((p) => images.add(p));
     if (film.posts?.pinned?.cover) images.add(film.posts.pinned.cover);
@@ -305,6 +312,10 @@ if (past("toy") && toy && film.profile) {
     for (const m of painLingering) say("warn", `lingering pain-point headline: ${m.text}`, "hide or swap the pain/rejection banner right at the beat's turn so negative copy never sits above the creator's own showcase cards");
     const flashedCards = describeFlashCards(flashCards(motion, { aspect: fw / fh }));
     for (const m of flashedCards) say("warn", `blink-and-miss picture card: ${m.text}`, "hold showcase picture cards on screen for >= 1.2 s (or transition them with kit.wipePicture) so viewers can register the image");
+    const tinyCards = describeTinyShowcaseCards(tinyShowcaseCards(motion, { aspect: fw / fh }));
+    for (const m of tinyCards) say("warn", `shrunk showcase picture cards: ${m.text}`, "fan or overlap 2–3 larger cards (>= 22% of frame width) or bring the camera closer so post titles and numbers stay legible");
+    const coveredSky = describeCardCoversBackdropProp(cardCoversBackdropProp(motion, { aspect: fw / fh }));
+    for (const m of coveredSky) say("warn", `picture card covers sky motif: ${m.text}`, "nudge the moon/sun higher or to an open corner, or lower the showcase card so the stage motif stays recognizable");
     const unkeyed = Object.entries(motion.tracks ?? {}).filter(([, ks]) => Array.isArray(ks) && ks.length === 0).map(([nm]) => nm);
     if (unkeyed.length) {
       const sampleNames = unkeyed.slice(0, 3).join(", ") + (unkeyed.length > 3 ? ` (+${unkeyed.length - 3} more)` : "");

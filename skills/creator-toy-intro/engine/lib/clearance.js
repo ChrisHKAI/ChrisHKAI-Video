@@ -233,7 +233,7 @@ function partBox(p, file) {
     case "ellipsoid": case "blob": return sym(r3(p.r));
     case "arc": return sym([p.radius + p.tube, p.radius + p.tube, p.tube]);
     case "tube": case "loop": return path(p.pts, p.radii);
-    case "prism": { const m = Math.max(p.r, p.depth / 2); return sym([m, m, m]); }
+    case "prism": { const r = p.r ?? p.radius ?? 0.02, m = Math.max(r, (p.depth ?? 0.01) / 2); return sym([m, m, m]); }
     case "plate": {
       const t = p.t ?? 0.004;
       if (p.outline?.length) { // a slab of any outline (a logo's pieces): its own bounds, x and z, t thick along y
@@ -267,7 +267,7 @@ function probesOf(g, file) {
     case "box": case "roundBox": return box(g.size.map((v) => v / 2), 0.8);
     case "ellipsoid": case "blob": return box(r3(g.r), 0.5);
     case "tube": case "loop": return g.pts.map((p, i) => [p, (g.radii[i] ?? g.radii.at(-1)) * 0.9]);
-    case "prism": return [[[0, 0, 0], 0.9 * Math.min(g.r, g.depth / 2)]];
+    case "prism": { const r = g.r ?? g.radius ?? 0.02; return [[[0, 0, 0], 0.9 * Math.min(r, (g.depth ?? 0.01) / 2)]]; }
     case "plate": {
       if (!g.outline) return [[[0, 0, 0], 0.9 * (g.t ?? 0) / 2]];
       // a slab of any outline: its middle, and points two thirds of the way out to each corner, each reaching
@@ -349,7 +349,7 @@ function solid(o) {
     }
     case "drum": return { o, radius: Math.hypot(g.r, g.w / 2), depth: (p, s) => Math.min(g.r * Math.abs(s[1]) - Math.hypot(p[1], p[2]), (g.w / 2) * Math.abs(s[0]) - Math.abs(p[0])) };
     case "prism": {
-      const bev = g.bevel ?? 0, r = Math.abs(g.r ?? 0.02) + bev, hz = Math.abs(g.depth ?? 0.01) / 2 + bev;
+      const bev = g.bevel ?? 0, r = Math.abs(g.r ?? g.radius ?? 0.02) + bev, hz = Math.abs(g.depth ?? 0.01) / 2 + bev;
       return {
         o,
         radius: Math.hypot(r, hz),
@@ -437,8 +437,8 @@ function propBoundsSpec(o) {
     const tube = Math.abs(g.tube ?? 0.003), r = Math.abs(g.radius) + tube;
     return { c: [0, 0, 0], h: [r, r, tube], card: false };
   }
-  if (g.type === "prism" && g.r != null) {
-    const bev = Math.abs(g.bevel ?? 0), r = Math.abs(g.r) + bev, hz = Math.abs(g.depth ?? 0.01) / 2 + bev;
+  if (g.type === "prism" && (g.r != null || g.radius != null)) {
+    const bev = Math.abs(g.bevel ?? 0), r = Math.abs(g.r ?? g.radius) + bev, hz = Math.abs(g.depth ?? 0.01) / 2 + bev;
     return { c: [0, 0, 0], h: [r, r, hz], card: false };
   }
   if (g.type === "plane" && (o.mat?.type === "card2d" || o.mat?.type === "sticker") && g.w && g.h) {
@@ -3896,6 +3896,260 @@ export function describeFlashCards(items) {
     kind: "warn",
     ...m,
     text: `${m.from.toFixed(1)}–${m.to.toFixed(1)} s: showcase picture card ${m.card}${m.image ? ` (${m.image})` : ""} flashes for only ${m.secs.toFixed(2)} s before vanishing mid-beat (hold >= ${m.needSecs.toFixed(2)} s so viewers can register it)`,
+  }));
+}
+
+/**
+ * Detect custom beats whose settled showcase `uiBox` picture cards all sit shrunk below a legible width share
+ * (`< 18.5%` of frame width in 16:9 landscape, `< 30%` in 9:16 portrait) for `>= 1.0 s`—for example 3 post screenshot
+ * cards arranged in a distant row at ~14–15% width so cover titles and metrics become unreadable thumbnails.
+ * Exempts small companion/PiP screens when a primary hero card (`>= minWidthShare`) is simultaneously on stage,
+ * plaques/badges/icons, thin ribbon banners, and 5+ card montage walls.
+ */
+export function tinyShowcaseCards(anim, { aspect = 16 / 9, minWidthShare = null, minSecs = 1.0, every = 2 } = {}) {
+  const objects = new Map(anim.objects.map((o) => [o.name, o]));
+  const fovs = anim.scalars?.fov;
+  if (!objects.has("camera") || !fovs?.length) return [];
+  const needShare = minWidthShare ?? (aspect >= 1 ? 0.185 : 0.30);
+  const under = (o, root) => { for (let p = o; p; p = objects.get(p.parent)) if (p.name === root) return true; return false; };
+  const SKIP_TINY = /^beat\d+_(?:p_|back$|avatar|banner|cyc|bg|floor|desk|pad|stage|rostrum|plinth|wall|bleed|plq|plaque|badge|icon|logo|tag|pill|chip|btn|button|dot|cursor|bar|strip|stamp|seal|sticker|lock|key|cam_icon)/i;
+
+  const sampleAt = trackReader(anim), SUB = anim.sub ?? 1;
+  const worldOf = (name, s, memo) => {
+    if (memo.has(name)) return memo.get(name);
+    const o = objects.get(name);
+    const local = sampleAt(name, s) ?? unpack(o.tr);
+    const w = o.parent && o.parent !== "root" ? compose(worldOf(o.parent, s, memo), local) : local;
+    memo.set(name, w);
+    return w;
+  };
+
+  const cardsByBeat = new Map();
+  for (const o of anim.objects) {
+    const bm = o.name.match(/^(beat\d+)_/);
+    if (!bm || !o.geo || under(o, "hero") || SKIP_NAME.test(o.name) || SKIP_TINY.test(o.name)) continue;
+    if (o.geo.type !== "uiBox" || !Array.isArray(o.geo.rect) || o.geo.rect.length < 4) continue;
+    const [, , rw, rh] = o.geo.rect;
+    if (!(rw > 0 && rh > 0)) continue;
+    const ar = rw / rh;
+    if (ar < 0.35 || ar > 2.8) continue;
+    const spec = boxSpec(o);
+    if (!spec) continue;
+    const beat = bm[1];
+    if (!cardsByBeat.has(beat)) cardsByBeat.set(beat, []);
+    cardsByBeat.get(beat).push({ o, spec, unit: o.geo.unitScale ?? 1, peakScale: 0 });
+  }
+  if (!cardsByBeat.size) return [];
+
+  for (let f = 0; f < anim.frames; f += every) {
+    const s = f * SUB, memo = new Map();
+    for (const cards of cardsByBeat.values()) {
+      for (const c of cards) {
+        const sc = Math.min(...worldOf(c.o.name, s, memo).s.map(Math.abs));
+        if (sc > c.peakScale) c.peakScale = sc;
+      }
+    }
+  }
+
+  const out = [];
+  for (const [beat, cards] of cardsByBeat) {
+    if (cards.length >= 5) continue;
+    let cur = null;
+    const flush = () => {
+      if (cur && cur.to - cur.from >= minSecs - 1e-6) out.push(cur);
+      cur = null;
+    };
+    for (let f = 0; f < anim.frames; f += every) {
+      const s = f * SUB, t = f / anim.fps, memo = new Map();
+      const camW = worldOf("camera", s, memo);
+      const fovDeg = fovs[Math.min(s, fovs.length - 1)] ?? 30;
+      const tanY = Math.tan((fovDeg * Math.PI) / 360), tanX = tanY * aspect;
+      const active = [];
+      let hasFullCard = false;
+      for (const c of cards) {
+        if (c.peakScale < 0.05 * c.unit) continue;
+        const w = worldOf(c.o.name, s, memo);
+        const sc = Math.min(...w.s.map(Math.abs));
+        if (sc < 0.85 * c.peakScale) continue;
+        const obb = worldOBB(c.spec, w);
+        const clp = toLocal(camW, obb.c);
+        if (clp[2] >= -0.05 || -clp[2] > 5.5) continue;
+        const cnx = clp[0] / (-clp[2] * tanX), cny = clp[1] / (-clp[2] * tanY);
+        if (Math.abs(cnx) > 0.98 || Math.abs(cny) > 0.98) continue;
+        let x0 = Infinity, x1 = -Infinity;
+        for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+          const wp = [
+            obb.c[0] + sx * obb.h[0] * obb.axes[0][0] + sy * obb.h[1] * obb.axes[1][0] + sz * obb.h[2] * obb.axes[2][0],
+            obb.c[1] + sx * obb.h[0] * obb.axes[0][1] + sy * obb.h[1] * obb.axes[1][1] + sz * obb.h[2] * obb.axes[2][1],
+            obb.c[2] + sx * obb.h[0] * obb.axes[0][2] + sy * obb.h[1] * obb.axes[1][2] + sz * obb.h[2] * obb.axes[2][2],
+          ];
+          const lp = toLocal(camW, wp);
+          if (lp[2] >= -0.05) continue;
+          const nx = lp[0] / (-lp[2] * tanX);
+          if (nx < x0) x0 = nx;
+          if (nx > x1) x1 = nx;
+        }
+        if (!Number.isFinite(x0) || x1 <= x0) continue;
+        const wShare = (Math.min(1, x1) - Math.max(-1, x0)) / 2;
+        if (wShare >= needShare) { hasFullCard = true; break; }
+        active.push({ name: c.o.name, wShare });
+      }
+      if (hasFullCard || !active.length) { flush(); continue; }
+      const maxShare = Math.max(...active.map((a) => a.wShare));
+      if (!cur) {
+        cur = { beat, cards: active.map((a) => a.name), from: t, to: t, peak: t, widthShare: maxShare, needShare };
+      } else {
+        cur.to = t;
+        for (const a of active) if (!cur.cards.includes(a.name)) cur.cards.push(a.name);
+        if (maxShare < cur.widthShare) Object.assign(cur, { widthShare: maxShare, peak: t });
+      }
+    }
+    flush();
+  }
+  return out.sort((a, b) => a.from - b.from);
+}
+
+export function describeTinyShowcaseCards(items) {
+  return items.map((m) => ({
+    kind: "warn",
+    ...m,
+    text: `${m.from.toFixed(1)}–${m.to.toFixed(1)} s: showcase picture card(s) ${m.cards.slice(0, 4).join(", ")} span only ${Math.round(m.widthShare * 100)}% of frame width at ${m.peak.toFixed(2)} s (enlarge >= ${Math.round(m.needShare * 100)}% of frame width or step camera closer so cover titles and metrics stay legible)`,
+  }));
+}
+
+/**
+ * Detect custom-beat `uiBox` picture cards covering `>= 45%` of a background sky motif (`moon`, `crescent`, `sun`,
+ * `planet`, `saturn`, `cloud`, `rainbow`) in 2D camera space for `>= 0.70 s`—for example a showcase card placed right
+ * in front of the stage's signature crescent moon.
+ */
+export function cardCoversBackdropProp(anim, { aspect = 16 / 9, minShare = 0.45, minSecs = 0.70, every = 2 } = {}) {
+  const objects = new Map(anim.objects.map((o) => [o.name, o]));
+  const fovs = anim.scalars?.fov;
+  if (!objects.has("camera") || !fovs?.length) return [];
+  const under = (o, root) => { for (let p = o; p; p = objects.get(p.parent)) if (p.name === root) return true; return false; };
+  const SKY_MOTIF_RE = /(?:^|_)(?:moon|crescent|sun|planet|saturn|cloud|rainbow)(?:_|\d|$)/i;
+  const SKIP_SKY_SUB = /(?:glow|halo|ray|beam|shadow|floor|plate|spark|flake|bit)/i;
+  const SKIP_BG_CARD = /^beat\d+_(?:p_|back$|avatar|banner|cyc|bg|floor|desk|pad|stage|rostrum|plinth|wall|bleed)/i;
+
+  const motifGroups = new Map();
+  for (const o of anim.objects) {
+    if (!o.geo || o.geo.type === "uiBox" || under(o, "hero") || o.letter || o.mat?.outline) continue;
+    if (!SKY_MOTIF_RE.test(o.name) || SKIP_SKY_SUB.test(o.name)) continue;
+    const spec = propBoundsSpec(o);
+    if (!spec) continue;
+    const key = o.name.replace(/_(?:rim|core|body|fill|inner|outer|ring|\d+)$/i, "");
+    const beat = o.name.match(/^(beat\d+)_/)?.[1] ?? null;
+    if (!motifGroups.has(key)) motifGroups.set(key, { beat, parts: [] });
+    motifGroups.get(key).parts.push({ o, spec, unit: o.geo.unitScale ?? 1 });
+  }
+  if (!motifGroups.size) return [];
+
+  const fgCards = anim.objects
+    .filter((o) => /^beat\d+_/.test(o.name) && !SKIP_BG_CARD.test(o.name) && o.geo?.type === "uiBox" && Array.isArray(o.geo.rect) && o.geo.rect.length >= 4)
+    .map((o) => ({ o, beat: o.name.match(/^(beat\d+)_/)[1], spec: boxSpec(o), peakScale: 0 }))
+    .filter((x) => x.spec);
+  if (!fgCards.length) return [];
+
+  const sampleAt = trackReader(anim), SUB = anim.sub ?? 1;
+  const worldOf = (name, s, memo) => {
+    if (memo.has(name)) return memo.get(name);
+    const o = objects.get(name);
+    const local = sampleAt(name, s) ?? unpack(o.tr);
+    const w = o.parent && o.parent !== "root" ? compose(worldOf(o.parent, s, memo), local) : local;
+    memo.set(name, w);
+    return w;
+  };
+
+  for (let f = 0; f < anim.frames; f += every) {
+    const s = f * SUB, memo = new Map();
+    for (const c of fgCards) {
+      const sc = Math.min(...worldOf(c.o.name, s, memo).s.map(Math.abs));
+      if (sc > c.peakScale) c.peakScale = sc;
+    }
+  }
+
+  const projOBB = (spec, w, camW, tanX, tanY) => {
+    const obb = worldOBB(spec, w);
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, dSum = 0, n = 0;
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) {
+      const wp = [
+        obb.c[0] + sx * obb.h[0] * obb.axes[0][0] + sy * obb.h[1] * obb.axes[1][0] + sz * obb.h[2] * obb.axes[2][0],
+        obb.c[1] + sx * obb.h[0] * obb.axes[0][1] + sy * obb.h[1] * obb.axes[1][1] + sz * obb.h[2] * obb.axes[2][1],
+        obb.c[2] + sx * obb.h[0] * obb.axes[0][2] + sy * obb.h[1] * obb.axes[1][2] + sz * obb.h[2] * obb.axes[2][2],
+      ];
+      const lp = toLocal(camW, wp);
+      if (lp[2] >= -0.05 || -lp[2] > 12) continue;
+      const nx = lp[0] / (-lp[2] * tanX), ny = lp[1] / (-lp[2] * tanY);
+      if (nx < x0) x0 = nx; if (nx > x1) x1 = nx;
+      if (ny < y0) y0 = ny; if (ny > y1) y1 = ny;
+      dSum += -lp[2]; n++;
+    }
+    return n >= 4 && x1 > x0 && y1 > y0 ? { x0, x1, y0, y1, depth: dSum / n } : null;
+  };
+
+  const open = new Map(), out = [];
+  for (let f = 0; f < anim.frames; f += every) {
+    const s = f * SUB, t = f / anim.fps, memo = new Map();
+    const camW = worldOf("camera", s, memo);
+    const fovDeg = fovs[Math.min(s, fovs.length - 1)] ?? 30;
+    const tanY = Math.tan((fovDeg * Math.PI) / 360), tanX = tanY * aspect;
+    const seenNow = new Set();
+
+    const activeMotifs = [];
+    for (const [mKey, { beat, parts }] of motifGroups) {
+      let mx0 = Infinity, mx1 = -Infinity, my0 = Infinity, my1 = -Infinity, mdSum = 0, mn = 0;
+      for (const p of parts) {
+        const w = worldOf(p.o.name, s, memo);
+        if (Math.min(...w.s.map(Math.abs)) < 0.05 * p.unit) continue;
+        const b = projOBB(p.spec, w, camW, tanX, tanY);
+        if (!b) continue;
+        if (b.x0 < mx0) mx0 = b.x0; if (b.x1 > mx1) mx1 = b.x1;
+        if (b.y0 < my0) my0 = b.y0; if (b.y1 > my1) my1 = b.y1;
+        mdSum += b.depth; mn++;
+      }
+      if (!mn || mx1 <= -0.98 || mx0 >= 0.98 || my1 <= -0.98 || my0 >= 0.98) continue;
+      const area = (mx1 - mx0) * (my1 - my0);
+      if (area < 1e-4) continue;
+      activeMotifs.push({ key: mKey, beat, x0: mx0, x1: mx1, y0: my0, y1: my1, area, depth: mdSum / mn });
+    }
+
+    if (activeMotifs.length) {
+      for (const c of fgCards) {
+        if (c.peakScale < 1e-3) continue;
+        const w = worldOf(c.o.name, s, memo);
+        if (Math.min(...w.s.map(Math.abs)) < 0.5 * c.peakScale) continue;
+        const cb = projOBB(c.spec, w, camW, tanX, tanY);
+        if (!cb || cb.x1 <= -0.98 || cb.x0 >= 0.98 || cb.y1 <= -0.98 || cb.y0 >= 0.98) continue;
+        for (const m of activeMotifs) {
+          if (m.beat && m.beat !== c.beat) continue;
+          if (cb.depth >= m.depth - 0.015) continue;
+          const ix = Math.min(m.x1, cb.x1) - Math.max(m.x0, cb.x0);
+          const iy = Math.min(m.y1, cb.y1) - Math.max(m.y0, cb.y0);
+          if (ix <= 0 || iy <= 0) continue;
+          const share = (ix * iy) / m.area;
+          if (share < minShare) continue;
+          const pk = `${c.o.name}|${m.key}`;
+          seenNow.add(pk);
+          const cur = open.get(pk);
+          if (!cur) open.set(pk, { card: c.o.name, motif: m.key, from: t, to: t, peak: t, share });
+          else {
+            cur.to = t;
+            if (share > cur.share) Object.assign(cur, { share, peak: t });
+          }
+        }
+      }
+    }
+    for (const [pk, cur] of open) if (!seenNow.has(pk)) { out.push(cur); open.delete(pk); }
+  }
+  out.push(...open.values());
+  return out.filter((c) => c.to - c.from >= minSecs - 1e-6).sort((a, b) => a.from - b.from || b.share - a.share);
+}
+
+export function describeCardCoversBackdropProp(items) {
+  return items.map((m) => ({
+    kind: "warn",
+    ...m,
+    text: `${m.from.toFixed(1)}–${m.to.toFixed(1)} s: picture card ${m.card} covers ${Math.round(m.share * 100)}% of sky motif ${m.motif} on camera at ${m.peak.toFixed(2)} s`,
   }));
 }
 

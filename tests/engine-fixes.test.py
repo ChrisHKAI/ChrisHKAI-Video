@@ -2130,5 +2130,260 @@ print("RESULT:" + json.dumps({
         self.assertIn('coat=0.02 if ENGINE == "eevee" else 0.25', scene_src)
 
 
+class V0824EngineImprovementTests(unittest.TestCase):
+    def test_v0824_stagekit_sprite_raw_image_and_jpeg_rgba_save(self):
+        import stagekit
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tdir = Path(tmp)
+            rgba_icon = Image.new("RGBA", (64, 80), (66, 154, 230, 220))
+            icon_path = tdir / "moon.png"
+            rgba_icon.save(icon_path)
+
+            st = stagekit.Stage()
+            # Both raw PIL.Image and path/str work directly without thing(...) wrapper
+            st.sprite(rgba_icon, -0.5, 2.5, y=0.2, height=0.8)
+            st.sprite(icon_path, 0.5, 2.5, y=0.2, height=0.8)
+            rendered = st.render()
+            self.assertEqual(rendered.size, (1600, 900))
+
+            # save_if_changed flattens RGBA cleanly when saving .jpg and preserves mtime on identical re-save
+            jpg_path = tdir / "card.jpg"
+            self.assertTrue(stagekit.save_if_changed(rgba_icon, jpg_path, quality=92))
+            self.assertTrue(jpg_path.is_file())
+            self.assertFalse(stagekit.save_if_changed(rgba_icon, jpg_path, quality=92))
+
+    def test_v0824_finish_png_integrity_and_diff_anim_sculpt_mesh_hash(self):
+        from PIL import Image
+
+        diff_mod = load_script("diff_v0824", SCRIPTS / "diff-anim.py")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fdir = Path(tmp)
+            (fdir / "build/render").mkdir(parents=True)
+            (fdir / "build/toy").mkdir(parents=True)
+            (fdir / "assets/audio").mkdir(parents=True)
+            (fdir / "film.json").write_text(json.dumps({
+                "id": "trunc-test",
+                "theme": "x-desktop",
+                "output": "out/trunc.mp4",
+                "format": {"fps": 30, "duration": 0.1, "size": [64, 36]},
+                "toy": "toy.json",
+            }))
+            (fdir / "toy.json").write_text(json.dumps({"height": 0.12, "colors": {"body": "#429AE6"}}))
+            p_ok = fdir / "build/render/0001.png"
+            p_bad = fdir / "build/render/0002.png"
+            Image.new("RGB", (64, 36), (30, 60, 120)).save(p_ok)
+            raw_bytes = p_ok.read_bytes()
+            p_bad.write_bytes(raw_bytes[:-16])  # strip trailing IEND chunk (simulating interrupted cloud download)
+
+            prev_film = os.environ.get("FILM")
+            os.environ["FILM"] = str(fdir)
+            try:
+                sys.modules.pop("film", None)
+                finish_mod = load_script("finish_v0824", SCRIPTS / "finish.py")
+                self.assertTrue(finish_mod.png_ok(p_ok))
+                self.assertFalse(finish_mod.png_ok(p_bad))
+            finally:
+                sys.modules.pop("film", None)
+                if prev_film is None:
+                    os.environ.pop("FILM", None)
+                else:
+                    os.environ["FILM"] = prev_film
+
+            env = {**os.environ, "FILM": str(fdir), "SKILL": str(SKILL)}
+            r_fin = subprocess.run([sys.executable, str(SCRIPTS / "finish.py"), "--workers", "1"], env=env, capture_output=True, text=True)
+            self.assertNotEqual(r_fin.returncode, 0)
+            self.assertIn("0002.png", r_fin.stderr)
+            self.assertIn("--resume", r_fin.stderr)
+
+            # diff-anim.py detects modified sculpted .npz mesh (geo.file) only on frames where hero is visible (frames 2-3, not hidden frame 1)
+            npz_path = fdir / "build/toy/hood.npz"
+            np.savez(npz_path, verts=np.zeros((3, 3), dtype=np.float32), faces=np.array([[0, 1, 2]], dtype=np.int32))
+            snap_path = fdir / "build/render/.anim-snapshot.json"
+            anim_data = {
+                "fps": 30, "sub": 1, "frames": 3, "samples": 3,
+                "objects": [
+                    {"name": "camera", "parent": "root", "camera": True, "geo": None, "tr": [0, 0.2, 1.2, 0, 0, 0, 1, 1, 1, 1]},
+                    {"name": "hero", "parent": "root", "geo": None, "tr": [0, 0, 0, 0, 0, 0, 1, 0, 0, 0]},
+                    {"name": "hero_hood", "parent": "hero", "geo": {"type": "mesh", "file": "build/toy/hood.npz"}, "mat": {"type": "toy", "color": "#429AE6"}, "tr": [0, 0, 0, 0, 0, 0, 1, 1, 1, 1]},
+                ],
+                "tracks": {
+                    "camera": [[0, 0, 0.2, 1.2, 0, 0, 0, 1, 1, 1, 1], [2, 0, 0.2, 1.2, 0, 0, 0, 1, 1, 1, 1]],
+                    "hero": [
+                        [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+                        [1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1],
+                        [2, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1],
+                    ],
+                },
+                "colors": {},
+                "scalars": {"fov": [30.0, 30.0, 30.0]},
+            }
+            snap_path.write_text(json.dumps(anim_data))
+            (fdir / "build/anim.json").write_text(json.dumps(anim_data))
+            (fdir / "build/render/.texture-hashes.json").write_text(json.dumps({"build/toy/hood.npz": diff_mod._file_sha256(npz_path)}))
+
+            # Modify hood.npz with new sculpt vertices -> diff-anim marks frames 2-3 (and padded shutter frame)
+            np.savez(npz_path, verts=np.ones((3, 3), dtype=np.float32) * 0.02, faces=np.array([[0, 1, 2]], dtype=np.int32))
+            future = npz_path.stat().st_mtime + 5.0
+            os.utime(npz_path, (future, future))
+            newer = diff_mod.newer_images(anim_data, fdir, snap_path)
+            self.assertEqual(newer, ["build/toy/hood.npz"])
+            frames_hit, objs_hit = diff_mod.image_frames(anim_data, newer)
+            self.assertEqual(objs_hit, ["hero_hood"])
+            self.assertIn(2, frames_hit)
+            self.assertIn(3, frames_hit)
+
+    def test_v0824_compare_sample_falls_back_to_previs_and_story_test_sync_from_film(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fdir = Path(tmp)
+            (fdir / "build/previs").mkdir(parents=True)
+            (fdir / "build/sample").mkdir(parents=True)
+            (fdir / "research").mkdir(parents=True)
+            (fdir / "film.json").write_text(json.dumps({
+                "id": "cmp-sync-test",
+                "theme": "x-desktop",
+                "format": {"fps": 30, "duration": 30, "size": [1920, 1080]},
+                "toy": "toy.json",
+                "look": {"stage": "dark"},
+                "story": {
+                    "direction": {
+                        "id": "open-canvas",
+                        "title": "开源导演",
+                        "premise": "蓝帽双辫少女把16种画风免费开源",
+                        "retold": "就是那个把火柴人导演免费开源的烤妹儿",
+                        "payoff": "8,150 Star",
+                        "why": "真实粉丝私信反差",
+                        "hook": {"question": "锁不锁？", "visual": "蓝帽少女举场记板敲碎红锁", "text": "私信劝藏私"},
+                        "scene": {"where": "星夜舞台", "wants": "分享工具", "stuck": "私信劝锁", "turn": "一板敲碎红锁"},
+                        "heart": {"who": "独立创作者", "why": "极度利他", "forWhom": "怕露脸新手", "moment": "公开全部源码"},
+                        "frames": [{"picture": "research/frames/a-1.jpg", "seen": "蓝帽少女跳出主页", "words": ["疯狂的烤妹儿"]}],
+                        "gaps": [],
+                        "beats": [{"story": "s1", "role": "转折", "action": {"does": "挥起场记板砸碎红锁", "means": "拒绝藏私免费开源"}}],
+                    }
+                },
+            }))
+            (fdir / "build/timeline.json").write_text(json.dumps({
+                "FPS": 30,
+                "DURATION": 30,
+                "EV": {"pop": 2.0, "lock": 10.0, "peak": 20.0},
+                "SEGMENTS": [],
+            }))
+            # Previs has all 5 moments: 16 (0.5s), 106 (3.5s), 301 (10.0s), 601 (20.0s), 886 (29.5s); sample has only 301
+            for fn in (16, 106, 301, 601, 886):
+                Image.new("RGB", (320, 180), (45, 70, 110)).save(fdir / f"build/previs/{fn:04d}.png")
+            Image.new("RGB", (320, 180), (50, 80, 120)).save(fdir / "build/sample/0301.png")
+
+            env = {**os.environ, "FILM": str(fdir), "SKILL": str(SKILL)}
+            r_cmp = subprocess.run([sys.executable, str(SCRIPTS / "compare.py"), "--in", "build/sample"], env=env, capture_output=True, text=True, check=True)
+            self.assertNotIn("render these first", r_cmp.stdout)
+            self.assertTrue((fdir / "build/compare.jpg").is_file())
+
+            # Test story-test.mjs --sync-from-film --resign
+            old_dir = json.loads((fdir / "film.json").read_text())["story"]["direction"].copy()
+            old_dir["premise"] = "旧火柴人把16种画风免费开源"
+            facts = {
+                "profile": {"name": "烤妹儿", "handle": "@CrazyKaomei"},
+                "story": [{"id": "s1", "line": "开源导演", "action": {"does": "挥起场记板砸碎红锁", "means": "拒绝藏私免费开源"}}],
+                "directions": [old_dir],
+                "picks": {"direction": "open-canvas"},
+            }
+            (fdir / "research/facts.json").write_text(json.dumps(facts, indent=2))
+            # Create initial signed story-test.json on old_dir
+            sig_probe = subprocess.run(
+                ["node", "--input-type=module", "-e",
+                 f"import {{ storyTestSignature }} from {(LIB / 'story-test.js').as_uri()!r};"
+                 f"import fs from 'node:fs';"
+                 f"const facts = JSON.parse(fs.readFileSync({str(fdir / 'research/facts.json')!r}, 'utf8'));"
+                 f"console.log(storyTestSignature(facts));"],
+                capture_output=True, text=True, check=True,
+            )
+            old_sig = sig_probe.stdout.strip()
+            (fdir / "research/story-test.json").write_text(json.dumps({
+                "verdict": "ready",
+                "signature": old_sig,
+                "takeaway": "就是那个把火柴人导演免费开源的烤妹儿",
+                "continuation": "从粉丝劝藏私自然衔接到砸锁开源",
+                "specificity": "真实粉丝私信与8150 Star",
+                "numbers": "仅8150 Star单次跳动",
+                "freshness": "不重复过往模板",
+                "ending": "落回开源工具号召",
+                "actionMeaning": "挥板砸碎红锁直观表达拒绝藏私",
+                "material": "粉丝私信原图与4画风视频",
+                "heart": "极度利他帮助怕露脸新手",
+                "shown": "无字画面即可看懂砸锁转折",
+                "retold": "一致传达开源利他",
+                "scene": "阻力是劝锁私信，转折是砸锁",
+                "wordless": "第1至3帧去字可读",
+                "silent": "小人把红锁砸碎并展示多画风动画",
+                "blind": "就是那个粉丝劝她藏私她偏开源的烤妹儿",
+                "issues": [],
+                "actions": [{"beat": "s1", "meaning": "敲碎红锁代表开源"}],
+            }, indent=2))
+            r_sync = subprocess.run(
+                ["node", str(SCRIPTS / "story-test.mjs"), str(fdir), "--sync-from-film", "--resign", "swapped stickman to chibi IP"],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertIn("synced film.json story.direction", r_sync.stdout)
+            self.assertIn("signed again", r_sync.stdout)
+            synced_facts = json.loads((fdir / "research/facts.json").read_text())
+            self.assertIn("蓝帽双辫少女", synced_facts["directions"][0]["premise"])
+            r_chk = subprocess.run(["node", str(SCRIPTS / "story-test.mjs"), str(fdir), "--check"], capture_output=True, text=True)
+            self.assertEqual(r_chk.returncode, 0, r_chk.stderr)
+
+    def test_v0824_scene_prism_radius_alias_optional_emit_and_truncated_resume(self):
+        blender_bin = "/Applications/Blender.app/Contents/MacOS/Blender"
+        if not Path(blender_bin).exists():
+            blender_bin = shutil.which("blender") or ""
+        if not blender_bin:
+            self.skipTest("Blender not installed")
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fdir = Path(tmp)
+            (fdir / "build/out").mkdir(parents=True)
+            (fdir / "film.json").write_text(json.dumps({
+                "id": "prism-emit-test",
+                "theme": "x-desktop",
+                "format": {"fps": 30, "bpm": 120, "duration": 0.1, "size": [64, 36]},
+                "toy": "toy.json",
+                "cta": {},
+                "look": {},
+            }))
+            (fdir / "toy.json").write_text(json.dumps({"height": 0.12, "colors": {"body": "#429AE6"}}))
+            (fdir / "build/anim.json").write_text(json.dumps({
+                "fps": 30, "sub": 1, "frames": 2, "samples": 2,
+                "objects": [
+                    {"name": "camera", "parent": "root", "camera": True, "geo": None, "tr": [0, 0, 1.0, 0, 0, 0, 1, 1, 1, 1]},
+                    {"name": "fx", "parent": "root", "light": True, "geo": None, "tr": [0, 1, 1.0, 0, 0, 0, 1, 1, 1, 1]},
+                    # prism using "radius" alias (no "r", "sides", or "bevel") + type material omitting "emit"
+                    {"name": "tri_boat", "parent": "root", "geo": {"type": "prism", "sides": 3, "radius": 0.04, "depth": 0.02}, "mat": {"type": "type", "color": "#FFEFA0"}, "tr": [0, 0, 0, 0, 0, 0, 1, 1, 1, 1]},
+                ],
+                "tracks": {"camera": [[0, 0, 0, 1.0, 0, 0, 0, 1, 1, 1, 1], [1, 0, 0, 1.0, 0, 0, 0, 1, 1, 1, 1]]},
+                "colors": {},
+                "scalars": {"fov": [35.0, 35.0], "focus": [1.0, 1.0], "fstop": [5.6, 5.6], "fx_energy": [1.0, 1.0], "fx_color": [[1.0, 1.0, 1.0], [1.0, 1.0, 1.0]]},
+            }))
+            # Write truncated 0001.png (newer than anim.json!) and intact 0002.png (32x18 at scale 50)
+            p1 = fdir / "build/out/0001.png"
+            p2 = fdir / "build/out/0002.png"
+            Image.new("RGB", (32, 18), (0, 255, 0)).save(p2)
+            p1.write_bytes(p2.read_bytes()[:-14])
+
+            r = subprocess.run(
+                [blender_bin, "-b", "--factory-startup", "--python-exit-code", "1", "-P", str(SCRIPTS / "scene.py"),
+                 "--", "--engine", "eevee", "--samples", "2", "--scale", "50", "--frames", "1-2", "--out", "build/out", "--resume"],
+                env={**os.environ, "FILM": str(fdir), "SKILL": str(SKILL)},
+                capture_output=True, text=True, check=True,
+            )
+            self.assertIn("invalidating 1 truncated/mismatched frame(s)", r.stdout)
+            self.assertIn("resuming: 1 fresh frame(s) already in out/", r.stdout)
+            with Image.open(p1) as im1:
+                im1.load()
+                self.assertEqual(im1.size, (32, 18))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

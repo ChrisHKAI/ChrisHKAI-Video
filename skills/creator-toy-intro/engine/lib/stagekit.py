@@ -534,7 +534,9 @@ class Stage:
             self.shadow(x + 0.12 * w, z + 0.05, w * 0.62, d * 0.62 + 0.12, alpha=70)
 
     def sprite(self, cut, x, z, y=0.0, height=1.0, flip=False, rot=0, shadow=True, depth=None, blur=0, dim=1.0, shadow_r=0.36):
-        """A cut-out standing at (x, y, z): the toy in a pose (toy(film, pose)), or thing(picture) `height` tall."""
+        """A cut-out standing at (x, y, z): the toy in a pose (toy(film, pose)), thing(picture), or a raw PIL Image / path `height` tall."""
+        if not hasattr(cut, "image"):
+            cut = thing(load(cut) if isinstance(cut, (str, Path)) else cut.convert("RGBA"))
         img, per_unit, feet, centre = cut.image, cut.per_unit, cut.feet, cut.centre
         def draw(canvas):
             im = img
@@ -848,8 +850,18 @@ def save_if_changed(image, path, **save_kw):
     dst = Path(path)
     dst.parent.mkdir(parents=True, exist_ok=True)
     fmt = save_kw.pop("format", None) or (dst.suffix.lstrip(".").upper().replace("JPG", "JPEG") or "PNG")
+    bg = save_kw.pop("bg", (0, 0, 0))
+    out_im = image
+    if fmt == "JPEG" and out_im.mode not in ("RGB", "L"):
+        if out_im.mode in ("RGBA", "LA") or (out_im.mode == "P" and "transparency" in out_im.info):
+            rgba_im = out_im.convert("RGBA")
+            flat = Image.new("RGBA", rgba_im.size, (*bg[:3], 255))
+            flat.alpha_composite(rgba_im)
+            out_im = flat.convert("RGB")
+        else:
+            out_im = out_im.convert("RGB")
     buf = io.BytesIO()
-    image.save(buf, format=fmt, **save_kw)
+    out_im.save(buf, format=fmt, **save_kw)
     data = buf.getvalue()
     if dst.is_file() and dst.read_bytes() == data:
         return False

@@ -44,10 +44,39 @@ VIGNETTE = 0.05 if LIGHT else 0.22
 _vignette = {}
 
 
+_PNG_SIG = b"\x89PNG\r\n\x1a\n"
+_PNG_IEND = b"\x00\x00\x00\x00IEND\xaeB`\x82"
+
+
+def png_ok(path):
+    """Fast structural check (signature, positive IHDR size, trailing IEND chunk) to catch interrupted/truncated PNGs."""
+    try:
+        st = path.stat()
+        if st.st_size < 57:
+            return False
+        with open(path, "rb") as fh:
+            head = fh.read(24)
+            if len(head) < 24 or head[:8] != _PNG_SIG or head[12:16] != b"IHDR":
+                return False
+            w = int.from_bytes(head[16:20], "big")
+            h = int.from_bytes(head[20:24], "big")
+            if w <= 0 or h <= 0:
+                return False
+            fh.seek(max(0, st.st_size - 32))
+            tail = fh.read(32)
+            return _PNG_IEND in tail
+    except OSError:
+        return False
+
+
 def look(job):
     """One frame: bloom, vignette, grain (seeded by its index, so a re-run matches)."""
     i, f = job
-    srgb = np.asarray(Image.open(f).convert("RGB"), dtype=np.float32) / 255
+    try:
+        with Image.open(f) as im_in:
+            srgb = np.asarray(im_in.convert("RGB"), dtype=np.float32) / 255
+    except Exception as exc:
+        raise OSError(f"corrupted or truncated render frame {f.name} ({exc}); remove {f} and re-run render -- --resume") from exc
     H, W = srgb.shape[:2]
     if (H, W) not in _vignette:
         yy, xx = np.mgrid[0:H, 0:W]
@@ -100,6 +129,11 @@ def main():
     frames = sorted(SRC.glob("*.png"))
     if not frames:
         sys.exit(f"no frames in {SRC}")
+    corrupt = [f.name for f in frames if not png_ok(f)]
+    if corrupt:
+        shown = ", ".join(corrupt[:8]) + (f" (+{len(corrupt) - 8} more)" if len(corrupt) > 8 else "")
+        sys.exit(f"corrupted or truncated PNG frame(s) in {SRC.relative_to(ROOT)}: {shown}\n"
+                 f"re-render them first: FILM={ROOT} node <skill>/engine/run.mjs render -- --resume")
     force = "--force" in argv
     meta_path = FIN / ".finish-meta.json"
     meta = {} if force else load_meta(meta_path)

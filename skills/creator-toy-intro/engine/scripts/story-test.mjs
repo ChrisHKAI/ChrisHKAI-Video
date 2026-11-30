@@ -1,7 +1,9 @@
 // Cheap text-only review before toy modelling. This writes a brief, not a score
 // or an automatic approval. The agent/reviewer supplies the qualitative answers.
 // usage: node engine/scripts/story-test.mjs <film> [--check]
-//        node engine/scripts/story-test.mjs <film> --resign "what changed and why the review still holds"
+//        node engine/scripts/story-test.mjs <film> [--sync-from-film] --resign "what changed and why the review still holds"
+// --sync-from-film: copies film.json story.direction back into the chosen direction in research/facts.json (when wording
+// or toy appearance was updated in film.json without changing story.segments); combine with --resign to re-sign in one step
 // --resign: a change that leaves the review standing (a word in a why, a typo) signs the review again on the story
 // as it is now, and keeps the note with the old signature in the review's "resigned"; a new story wants a new review
 import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -24,7 +26,25 @@ function before() {
   } catch { return null; }
 }
 try {
-  const facts = JSON.parse(readFileSync(join(dir, "research/facts.json"), "utf8"));
+  const factsPath = join(dir, "research/facts.json");
+  const facts = JSON.parse(readFileSync(factsPath, "utf8"));
+  if (process.argv.includes("--sync-from-film")) {
+    const filmJson = JSON.parse(readFileSync(join(dir, "film.json"), "utf8"));
+    const filmDirObj = filmJson?.story?.direction;
+    const pickedId = facts?.picks?.direction;
+    if (!pickedId || !filmDirObj || typeof filmDirObj !== "object") {
+      throw new Error("--sync-from-film requires both research/facts.json picks.direction and film.json story.direction");
+    }
+    if (filmDirObj.id && filmDirObj.id !== pickedId) {
+      throw new Error(`film.json story.direction.id ("${filmDirObj.id}") differs from picks.direction ("${pickedId}"): run apply-research for a new direction`);
+    }
+    const idx = (facts.directions ?? []).findIndex((d) => d?.id === pickedId);
+    if (idx < 0) throw new Error(`picks.direction "${pickedId}" not found in research/facts.json directions`);
+    facts.directions[idx] = { ...filmDirObj, id: pickedId };
+    writeFileSync(factsPath, JSON.stringify(facts, null, 2) + "\n");
+    console.log(`story test: synced film.json story.direction → research/facts.json direction "${pickedId}"`);
+    if (!process.argv.includes("--resign") && !process.argv.includes("--check")) process.exit(0);
+  }
   const input = storyTestInput(facts);
   if (!input) { console.log("legacy point/proof selection: no direction story test required"); process.exit(0); }
   if (process.argv.includes("--resign")) {

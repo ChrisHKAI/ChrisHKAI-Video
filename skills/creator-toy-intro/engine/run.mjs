@@ -57,7 +57,7 @@
 //                    scene.py → <film>/engine/scene.py (render, estimate and animatic use it)
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { film, FILM, fromFilm, fromSkill, fromTemplate, importTemplate, OWN_TEMPLATE } from "./lib/film.js";
 import { HOME, findBlender, findLocalBlender, findPython, isRemoteBlenderWrapper, toolEnv } from "./lib/tools.js";
@@ -103,6 +103,69 @@ function parseFrameSet(spec, total) {
   return s;
 }
 
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_IEND = Buffer.from([0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82]);
+
+function isBrokenPng(filePath, expW = 0, expH = 0) {
+  let fd = null;
+  try {
+    const st = statSync(filePath);
+    if (!st.isFile()) return false;
+    if (st.size === 0) return true;
+    if (st.size < 8) return false; // leave tiny non-PNG mock sentinels alone
+    fd = openSync(filePath, "r");
+    const sig = Buffer.alloc(8);
+    if (readSync(fd, sig, 0, 8, 0) < 8) return false;
+    if (!sig.equals(PNG_SIG)) return false;
+    if (st.size < 57) return true;
+    const ihdr = Buffer.alloc(16);
+    if (readSync(fd, ihdr, 0, 16, 8) < 16 || ihdr.toString("ascii", 4, 8) !== "IHDR") return true;
+    const w = ihdr.readUInt32BE(8), h = ihdr.readUInt32BE(12);
+    if (w <= 0 || h <= 0) return true;
+    if (expW > 0 && expH > 0 && (w !== expW || h !== expH)) return true;
+    const tailLen = Math.min(32, st.size);
+    const tail = Buffer.alloc(tailLen);
+    if (readSync(fd, tail, 0, tailLen, st.size - tailLen) < 12) return true;
+    return !tail.includes(PNG_IEND);
+  } catch {
+    return true;
+  } finally {
+    if (fd !== null) { try { closeSync(fd); } catch { /* ignore */ } }
+  }
+}
+
+const isValidPng = (filePath, expW = 0, expH = 0) => existsSync(filePath) && !isBrokenPng(filePath, expW, expH);
+
+function sweepBrokenPngs(dir, expW = 0, expH = 0) {
+  if (!existsSync(dir)) return 0;
+  let removed = 0;
+  for (const f of readdirSync(dir)) {
+    if (!f.endsWith(".png")) continue;
+    const p = join(dir, f);
+    if (isBrokenPng(p, expW, expH)) {
+      rmSync(p, { force: true });
+      removed++;
+    }
+  }
+  return removed;
+}
+
+function latestToyMtime() {
+  let latest = 0;
+  for (const rel of [film.toy, "build/hero.json"].filter(Boolean)) {
+    const p = fromFilm(rel);
+    if (existsSync(p)) latest = Math.max(latest, statSync(p).mtimeMs);
+  }
+  const toyDir = fromFilm("build/toy");
+  if (existsSync(toyDir)) {
+    for (const f of readdirSync(toyDir)) {
+      if (!/\.(?:npz|blend)$/i.test(f)) continue;
+      latest = Math.max(latest, statSync(join(toyDir, f)).mtimeMs);
+    }
+  }
+  return latest;
+}
+
 function saveAnimSnapshot(animPath, outDir) {
   if (!existsSync(animPath)) return;
   mkdirSync(outDir, { recursive: true });
@@ -112,7 +175,7 @@ function saveAnimSnapshot(animPath, outDir) {
     const hashes = {};
     for (const o of anim.objects ?? []) {
       const m = o.mat ?? {}, g = o.geo ?? {};
-      for (const rel of [m.image, m.movie, m.movieSource, g.img?.image]) {
+      for (const rel of [m.image, m.movie, m.movieSource, g.img?.image, g.file]) {
         if (typeof rel !== "string" || !rel) continue;
         const norm = rel.replace(/\\/g, "/").replace(/^\.\//, "");
         if (hashes[norm]) continue;
@@ -125,11 +188,16 @@ function saveAnimSnapshot(animPath, outDir) {
 }
 
 function purgeStaleResumeFrames(outDir, moreArgs, totalFrames) {
-  const animPath = fromFilm("build/anim.json");
-  if (!moreArgs.includes("--resume") || !existsSync(outDir) || !existsSync(animPath)) return { purged: 0, kept: 0 };
+  if (!existsSync(outDir)) return { purged: 0, kept: 0, broken: 0 };
   const opt = (flag) => (moreArgs.includes(flag) ? moreArgs[moreArgs.indexOf(flag) + 1] : null);
+  const scale = +(opt("--scale") ?? "100") || 100;
+  const [fw, fh] = film.format?.size ?? [1920, 1080];
+  const expW = Math.max(1, Math.floor((fw * scale) / 100)), expH = Math.max(1, Math.floor((fh * scale) / 100));
+  const broken = sweepBrokenPngs(outDir, expW, expH);
+  const animPath = fromFilm("build/anim.json");
+  if (!moreArgs.includes("--resume") || !existsSync(animPath)) return { purged: 0, kept: 0, broken };
   const want = parseFrameSet(opt("--frames"), totalFrames);
-  const animAt = statSync(animPath).mtimeMs;
+  const animAt = Math.max(statSync(animPath).mtimeMs, latestToyMtime());
   const snapPath = join(outDir, ".anim-snapshot.json");
   let changed = null;
   if (existsSync(snapPath)) {
@@ -153,16 +221,17 @@ function purgeStaleResumeFrames(outDir, moreArgs, totalFrames) {
       purged++;
     }
   }
-  return { purged, kept };
+  return { purged, kept, broken };
 }
 
 function seedResumeFrames(outDir, moreArgs, totalFrames) {
   if (!moreArgs.includes("--resume") || outDir !== fromFilm("build/render")) return 0;
   const opt = (flag) => (moreArgs.includes(flag) ? moreArgs[moreArgs.indexOf(flag) + 1] : null);
   if ((opt("--samples") ?? "48") !== "48" || (opt("--scale") ?? "100") !== "100") return 0;
+  const [fw, fh] = film.format?.size ?? [1920, 1080];
   const animAt = existsSync(fromFilm("build/anim.json")) ? statSync(fromFilm("build/anim.json")).mtimeMs : 0;
   const glyphAt = existsSync(fromFilm("build/glyphs.json")) ? statSync(fromFilm("build/glyphs.json")).mtimeMs : 0;
-  const minMtime = Math.max(animAt, glyphAt);
+  const minMtime = Math.max(animAt, glyphAt, latestToyMtime());
   const want = parseFrameSet(opt("--frames"), totalFrames);
   mkdirSync(outDir, { recursive: true });
   let copied = 0;
@@ -173,9 +242,9 @@ function seedResumeFrames(outDir, moreArgs, totalFrames) {
       const m = f.match(/^(\d{4,})\.png$/);
       if (!m || !want.has(+m[1])) continue;
       const dst = join(outDir, f);
-      if (existsSync(dst) && statSync(dst).mtimeMs >= minMtime) continue;
+      if (existsSync(dst) && statSync(dst).mtimeMs >= minMtime && isValidPng(dst, fw, fh)) continue;
       const src = join(srcDir, f);
-      if (statSync(src).mtimeMs < minMtime) continue;
+      if (statSync(src).mtimeMs < minMtime || !isValidPng(src, fw, fh)) continue;
       cpSync(src, dst);
       copied++;
     }
@@ -192,9 +261,10 @@ const scene = () => {
 // multi-hour Cycles render midway. Auto-resume up to 4 times ONLY when progress was made or a transient GPU error
 // occurred, streaming output live so real failures on frame 1 still fail fast.
 const GPU_TRANSIENT = /kIOGPUCommandBufferCallbackErrorInnocentVictim|MTLCommandBufferErrorDomain|Command buffer not completed|GPU error\/recovery/i;
-const pngCount = (dir) => { try { return readdirSync(dir).filter((f) => f.endsWith(".png")).length; } catch { return 0; } };
+const pngCount = (dir) => { try { return readdirSync(dir).filter((f) => f.endsWith(".png") && isValidPng(join(dir, f))).length; } catch { return 0; } };
 const runRender = (cmd, args, outDir, { maxRetries = 4, fallback = null } = {}) => new Promise((done) => {
   const attempt = (n, curCmd, curArgs, usedFallback) => {
+    sweepBrokenPngs(outDir);
     const before = pngCount(outDir);
     console.log(`\n▶ ${curCmd} ${curArgs.join(" ")}`);
     const c = spawn(curCmd, curArgs, { stdio: ["inherit", "pipe", "pipe"], cwd: FILM, env: toolEnv({ FILM, SKILL: fromSkill() }) });
@@ -206,13 +276,15 @@ const runRender = (cmd, args, outDir, { maxRetries = 4, fallback = null } = {}) 
     c.stdout.on("data", tap(process.stdout));
     c.stderr.on("data", tap(process.stderr));
     c.on("exit", (code) => {
-      if (code === 0) return done();
+      const swept = sweepBrokenPngs(outDir);
+      if (code === 0 && swept === 0) return done();
       const after = pngCount(outDir);
-      const progressed = after > before;
-      const transient = GPU_TRANSIENT.test(tail);
+      const progressed = after > before || (code === 0 && swept > 0);
+      const transient = GPU_TRANSIENT.test(tail) || (code === 0 && swept > 0);
       if (n < maxRetries && (progressed || transient)) {
         const nextArgs = curArgs.includes("--resume") ? curArgs : [...curArgs, "--resume"];
-        console.error(`\n! render interrupted (${transient ? "transient GPU recovery" : `${after - before} new frame(s) written`}); auto-resuming pass ${n + 2}/${maxRetries + 1}...`);
+        const reason = code === 0 && swept > 0 ? `${swept} truncated frame(s) removed` : transient ? "transient GPU recovery" : `${after - before} new frame(s) written`;
+        console.error(`\n! render interrupted (${reason}); auto-resuming pass ${n + 2}/${maxRetries + 1}...`);
         setTimeout(() => attempt(n + 1, curCmd, nextArgs, usedFallback), 3000);
         return;
       }
@@ -221,7 +293,7 @@ const runRender = (cmd, args, outDir, { maxRetries = 4, fallback = null } = {}) 
         setTimeout(() => attempt(0, fallback.cmd, fallback.args, true), 1000);
         return;
       }
-      process.exit(code ?? 1);
+      process.exit(code || 1);
     });
   };
   attempt(0, cmd, args, false);
@@ -357,7 +429,7 @@ for (const [i, step] of steps.entries()) {
         if (dr.status === 0) {
           const firstLine = (dr.stdout ?? "").trim().split(/\r?\n/)[0]?.trim() ?? "";
           const changed = firstLine === "none" ? new Set() : parseFrameSet(firstLine, film.format.duration * film.format.fps);
-          targetFrames = union.filter((f) => !existsSync(join(outDir, `${pad4(f)}.png`)) || changed.has(f));
+          targetFrames = union.filter((f) => !isValidPng(join(outDir, `${pad4(f)}.png`)) || changed.has(f));
         }
       }
       if (!targetFrames.length) {
@@ -386,7 +458,8 @@ for (const [i, step] of steps.entries()) {
       const all = more.includes("--frames") ? [] : ["--frames", `1-${totalFrames}`];
       const outIdx = more.indexOf("--out");
       const outDir = fromFilm(outIdx >= 0 && more[outIdx + 1] ? more[outIdx + 1] : "build/render");
-      const { purged, kept } = purgeStaleResumeFrames(outDir, more, totalFrames);
+      const { purged, kept, broken } = purgeStaleResumeFrames(outDir, more, totalFrames);
+      if (broken > 0) console.log(`(removed ${broken} truncated/mismatched frame(s) in ${outDir === fromFilm("build/render") ? "build/render" : outDir})`);
       if (purged > 0) console.log(`(invalidated ${purged} stale frame(s) in ${outDir === fromFilm("build/render") ? "build/render" : outDir}${kept > 0 ? `; kept ${kept} unchanged` : ""})`);
       const seeded = seedResumeFrames(outDir, more, totalFrames);
       if (seeded > 0) console.log(`(reused ${seeded} fresh pre-rendered frame(s) from build/sample or build/estimate)`);
