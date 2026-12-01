@@ -15,7 +15,7 @@ import { film, FILM, fromFilm, fromSkill, TEMPLATE, fromTemplate, importTemplate
 import { findPython, toolEnv } from "../lib/tools.js";
 import { numberProvenanceIssues, resolveDirection } from "../lib/research.js";
 import { storyTestIssues } from "../lib/story-test.js";
-import { clearance, describe, solidClashes, describeClashes, labelOverlaps, describeLabelOverlaps, lineOverlaps, describeLineOverlaps, edgeCrops, describeEdgeCrops, sunkLetters, fastReveal, floatingSmallLetters, describeFloatingLetters, offStageHero, describeOffStageHero, offStageObjects, describeOffStageObjects, oversizedUiBoxes, describeOversizedUiBoxes, movieWraps, describeMovieWraps, cardScreenOverlaps, describeCardScreenOverlaps, heroFaceOcclusions, describeHeroFaceOcclusions, confettiOverText, describeConfettiOverText, lineBackdropClashes, describeLineBackdropClashes, propCoversToyBody, describePropCoversToyBody, heroStreaksOverText, describeHeroStreaksOverText, edgeOnCards, describeEdgeOnCards, pedestalSideClashes, describePedestalSideClashes, cardBezelMismatches, describeCardBezelMismatches, frameSlicesCard, describeFrameSlicesCard, sparksOverHeroFace, describeSparksOverHeroFace, plaqueInControlsZone, describePlaqueInControlsZone, preCutHeroGap, describePreCutHeroGap, propBlocksCard, describePropBlocksCard, floatingCtaBase, describeFloatingCtaBase, ctaPropBlocksLabels, describeCtaPropBlocksLabels, emptyCutFrames, describeEmptyCutFrames, coplanarCards, describeCoplanarCards, buriedCompoundCores, describeBuriedCompoundCores, lingeringPainHeadlines, describeLingeringPainHeadlines, flashCards, describeFlashCards, tinyShowcaseCards, describeTinyShowcaseCards, cardCoversBackdropProp, describeCardCoversBackdropProp, heroSelfClashes, describeHeroSelfClashes } from "../lib/clearance.js";
+import { clearance, describe, solidClashes, describeClashes, labelOverlaps, describeLabelOverlaps, lineOverlaps, describeLineOverlaps, edgeCrops, describeEdgeCrops, sunkLetters, fastReveal, floatingSmallLetters, describeFloatingLetters, offStageHero, describeOffStageHero, offStageObjects, describeOffStageObjects, oversizedUiBoxes, describeOversizedUiBoxes, movieWraps, describeMovieWraps, cardScreenOverlaps, describeCardScreenOverlaps, heroFaceOcclusions, describeHeroFaceOcclusions, confettiOverText, describeConfettiOverText, lineBackdropClashes, describeLineBackdropClashes, propCoversToyBody, describePropCoversToyBody, heroStreaksOverText, describeHeroStreaksOverText, edgeOnCards, describeEdgeOnCards, pedestalSideClashes, describePedestalSideClashes, cardBezelMismatches, describeCardBezelMismatches, frameSlicesCard, describeFrameSlicesCard, sparksOverHeroFace, describeSparksOverHeroFace, plaqueInControlsZone, describePlaqueInControlsZone, preCutHeroGap, describePreCutHeroGap, propBlocksCard, describePropBlocksCard, floatingCtaBase, describeFloatingCtaBase, ctaPropBlocksLabels, describeCtaPropBlocksLabels, emptyCutFrames, describeEmptyCutFrames, coplanarCards, describeCoplanarCards, buriedCompoundCores, describeBuriedCompoundCores, lingeringPainHeadlines, describeLingeringPainHeadlines, flashCards, describeFlashCards, tinyShowcaseCards, describeTinyShowcaseCards, cardCoversBackdropProp, describeCardCoversBackdropProp, heroSelfClashes, describeHeroSelfClashes, backTurnedHero, describeBackTurnedHero } from "../lib/clearance.js";
 
 const canonical = (v) => Array.isArray(v) ? v.map(canonical) : (v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])])) : v);
 const filmSceneHash = (f) => { const { step: _step, ...rest } = f ?? {}; return createHash("sha256").update(JSON.stringify(canonical(rest))).digest("hex"); };
@@ -169,6 +169,15 @@ if (film.sound === "own" && !(film.music?.file && existsSync(fromFilm(film.music
 if (film.sound === "score" && past("toy") && !existsSync(fromFilm(film.music?.score ?? "music/score.py"))) say("warn", `the film plays its effects alone: its own score (${film.music?.score ?? "music/score.py"}) is not written yet`, "compose it once the cut is set (references/sound.md), then run.mjs sound");
 
 // ── the world, built and sampled as export-anim does ────────────────────────
+for (const camKey of ["camera", "camera2"]) {
+  const camSpec = film.story?.[camKey];
+  if (camSpec === undefined) continue;
+  if (Array.isArray(camSpec) && camSpec.length === 0) {
+    say("bad", `film.json story.${camKey} is an empty array`, "omit it to use the template's camera, pass keyframe objects with t/target/dist/elev/az, or pass one static pose object");
+  } else if (camSpec && typeof camSpec === "object" && !Array.isArray(camSpec) && (!camSpec.target || !(camSpec.dist > 0))) {
+    say("bad", `film.json story.${camKey} single-pose object needs target and dist > 0`, 'pass { "target": [0, 0.14, 0], "dist": 1.38, "elev": 5, "az": 0 } or a keyframe array');
+  }
+}
 if (past("toy") && toy && film.profile) {
   let T = null, W = null, U = null;
   try {
@@ -184,6 +193,14 @@ if (past("toy") && toy && film.profile) {
     const hasEndCard = !segsEnd?.length || segsEnd.some((s) => s.story === "endCard" || (Array.isArray(s.story) && s.story[1] === "end"));
     if (hasEndCard && T.LETTER_STEP != null && T.LETTER_STEP < 0.045) {
       say("warn", `end-card slogan types at ${(T.LETTER_STEP * 1000).toFixed(0)} ms a letter (too fast to read as typing)`, "widen or omit story.events.lettersEnd so two-column slogans step at >= 50 ms a letter");
+    }
+    if (T.SEG?.on && Array.isArray(T.SEG.list)) {
+      for (let i = 1; i < T.SEG.list.length; i++) {
+        const prevSeg = T.SEG.list[i - 1], curSeg = T.SEG.list[i];
+        if (prevSeg?.kind === "beat" && curSeg?.kind === "story" && curSeg.s0 >= 18 && curSeg.s0 < T.EV.cut - 0.02 && curSeg.s1 > T.EV.cut) {
+          say("warn", `the end-card segment starts at ${curSeg.s0.toFixed(2)} s before story.events.cut (${T.EV.cut.toFixed(2)} s), flashing the unused page stage for ${(T.EV.cut - curSeg.s0).toFixed(2)} s`, `set story.events.cut to ${+curSeg.s0.toFixed(3)} (or omit story.events.cut) so the end card starts cleanly at the cut`);
+        }
+      }
     }
   }
   if (W) {
@@ -361,6 +378,8 @@ if (past("toy") && toy && film.profile) {
     for (const m of tinyCards) say("warn", `shrunk showcase picture cards: ${m.text}`, "fan or overlap 2–3 larger cards (>= 22% of frame width) or bring the camera closer so post titles and numbers stay legible");
     const coveredSky = describeCardCoversBackdropProp(cardCoversBackdropProp(motion, { aspect: fw / fh }));
     for (const m of coveredSky) say("warn", `picture card covers sky motif: ${m.text}`, "nudge the moon/sun higher or to an open corner, or lower the showcase card so the stage motif stays recognizable");
+    const backTurned = describeBackTurnedHero(backTurnedHero(motion));
+    for (const m of backTurned) say("warn", `toy turns its back to camera: ${m.text}`, "keep settled yaw within three-quarter or side profile (|yaw| <= 1.35 rad, or turn head toward camera) so the face stays readable");
     const unkeyed = Object.entries(motion.tracks ?? {}).filter(([, ks]) => Array.isArray(ks) && ks.length === 0).map(([nm]) => nm);
     if (unkeyed.length) {
       const sampleNames = unkeyed.slice(0, 3).join(", ") + (unkeyed.length > 3 ? ` (+${unkeyed.length - 3} more)` : "");

@@ -2715,3 +2715,162 @@ test("v0.8.26: picture.declare/put, explicit prop group, decor mini-screens, pri
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("v0.8.27: camera duplicate-t & single-pose safety, antiGlareInk, backTurnedHero, and CTA cut-alignment check", async () => {
+  const { makeCamera } = await import("../skills/creator-toy-intro/engine/lib/camera.js");
+  const { backTurnedHero, describeBackTurnedHero } = await import("../skills/creator-toy-intro/engine/lib/clearance.js");
+
+  // 1) makeCamera handles identical duplicate-t keys, distinct step-cut duplicate-t keys, single-pose object, and rejects out-of-order t
+  const camDup = makeCamera({
+    shots: [{
+      start: 0,
+      keys: [
+        { t: 0, target: [0, 0.1, 0], dist: 1.2, elev: 6, az: -8 },
+        { t: 8.2, target: [0, 0.1, 0], dist: 0.95, elev: 5, az: 0 },
+        { t: 8.2, target: [0, 0.1, 0], dist: 0.95, elev: 5, az: 0 },
+        { t: 10.0, target: [0, 0.1, 0], dist: 0.85, elev: 4, az: 10 },
+        { t: 10.0, target: [0, 0.12, 0], dist: 1.35, elev: 8, az: -12 },
+        { t: 12.0, target: [0, 0.12, 0], dist: 1.25, elev: 7, az: 0 },
+      ],
+    }],
+    fov: 30,
+    aspect: 16 / 9,
+  });
+  for (const t of [0, 4.1, 8.2, 9.1, 10.0, 10.001, 11.0, 12.0]) {
+    const s = camDup(t);
+    assert.ok(s.tr.p.every(Number.isFinite) && s.tr.q.every(Number.isFinite), `expected finite camera at t=${t}`);
+    assert.ok(Number.isFinite(s.focus) && Number.isFinite(s.fstop));
+  }
+
+  const camSingle = makeCamera({
+    shots: [{ start: 0, keys: { target: [0, 0.14, 0], dist: 1.38, elev: 5, az: 0 } }],
+    fov: 30,
+    aspect: 16 / 9,
+  });
+  const sSingle = camSingle(3.5);
+  assert.ok(sSingle.tr.p.every(Number.isFinite) && Math.abs(sSingle.focus - 1.38) < 1e-6);
+  assert.throws(
+    () => makeCamera({ shots: [{ start: 0, keys: [{ t: 2, target: [0, 0, 0], dist: 1, elev: 0, az: 0 }, { t: 1, target: [0, 0, 0], dist: 1, elev: 0, az: 0 }] }], fov: 30, aspect: 16 / 9 }),
+    /non-decreasing time order/
+  );
+
+  // 2) backTurnedHero catches sustained >= 0.75 s rear silhouette on custom beat / CTA plinth, while exempting over-the-shoulder head turn, X-page stage (x ≈ 0), and spins
+  const makeBackAnim = ({ stageX = 150, heroYaw = 2.55, headYaw = 0, spin = false }) => {
+    const fps = 30, frames = 36;
+    const heroRows = [], headRows = [];
+    for (let f = 0; f < frames; f++) {
+      const y = spin ? (f / fps) * 6.0 : heroYaw;
+      heroRows.push([f, stageX, 0.14, 0, ...qAxis([0, 1, 0], y), 1, 1, 1]);
+      headRows.push([f, 0, 0.08, 0, ...qAxis([0, 1, 0], headYaw), 1, 1, 1]);
+    }
+    return {
+      fps, sub: 1, frames, samples: frames,
+      objects: [
+        { name: "camera", parent: "root", camera: true, tr: [stageX, 0.28, 1.15, ...QID, 1, 1, 1] },
+        { name: "hero", parent: "root", tr: [stageX, 0.14, 0, ...QID, 1, 1, 1] },
+        { name: "hero_head", parent: "hero", geo: { type: "ellipsoid", r: [0.03, 0.03, 0.03] }, tr: [0, 0.08, 0, ...QID, 1, 1, 1] },
+      ],
+      tracks: { hero: heroRows, hero_head: headRows },
+    };
+  };
+  const caughtBack = describeBackTurnedHero(backTurnedHero(makeBackAnim({ stageX: 150, heroYaw: 2.55 })));
+  assert.equal(caughtBack.length, 1);
+  assert.match(caughtBack[0].text, /turns its back to the camera \(146° away/);
+  assert.equal(backTurnedHero(makeBackAnim({ stageX: 150, heroYaw: 2.25, headYaw: -1.1 })).length, 0, "over-the-shoulder look toward camera stays clean");
+  assert.equal(backTurnedHero(makeBackAnim({ stageX: 0, heroYaw: 2.8 })).length, 0, "Act-3 wall stage at x ≈ 0 is exempt");
+  assert.equal(backTurnedHero(makeBackAnim({ stageX: 150, spin: true })).length, 0, "active celebratory spin is exempt");
+
+  // 3) Subprocess check: beatkit antiGlareInk, timeline story.camera2 single-pose object, and check.mjs end-card cut mismatch warning
+  const tmp = mkdtempSync(join(tmpdir(), "chrishkai-v0827-"));
+  try {
+    mkdirSync(join(tmp, "build"), { recursive: true });
+    mkdirSync(join(tmp, "assets"), { recursive: true });
+    mkdirSync(join(tmp, "beats"), { recursive: true });
+    const pngHdr = Buffer.alloc(33);
+    pngHdr.writeUInt32BE(0x89504e47, 0);
+    pngHdr.writeUInt32BE(0x0d0a1a0a, 4);
+    pngHdr.writeUInt32BE(13, 8);
+    pngHdr.write("IHDR", 12, "ascii");
+    pngHdr.writeUInt32BE(64, 16);
+    pngHdr.writeUInt32BE(64, 20);
+    writeFileSync(join(tmp, "assets/avatar.png"), pngHdr);
+    writeFileSync(join(tmp, "assets/a.jpg"), pngHdr);
+    writeFileSync(join(tmp, "assets/ui.png"), pngHdr);
+    writeFileSync(join(tmp, "assets/retro.png"), pngHdr);
+    const gStub = { advance: 0.9, rings: [[[0, 0], [0.5, 0], [0.5, 0.8], [0, 0.8]]] };
+    const glyphs = {};
+    for (const role of ["cjk", "latin", "heavy", "display"]) {
+      for (const ch of "0123456789.,+%万阅读季白羽@newbeeyu独立开发测试") glyphs[`${role}:${ch}`] = gStub;
+    }
+    writeFileSync(join(tmp, "build/glyphs.json"), JSON.stringify(glyphs));
+    writeFileSync(join(tmp, "toy.json"), JSON.stringify({
+      height: 0.12, center: [0, 0.06, 0],
+      colors: { body: "#2F61EB", plinth: "#1E293B", plinthTop: "#38BDF8" },
+      joints: { body: { p: [0, 0, 0] }, head: { p: [0, 0.06, 0], parent: "body" } },
+      parts: [{ name: "head", group: "head", shape: "ellipsoid", pos: [0, 0.08, 0], r: [0.03, 0.03, 0.03], mat: "body" }],
+    }));
+    writeFileSync(join(tmp, "beats/intro.js"), [
+      "export function makeBeat({ at, fov, aspect, kit }) {",
+      "  const cam = kit.cameraFrom({ target: at(0, 0.08, 0), dist: 0.95, elev: 6, az: 0 }, { fov, aspect });",
+      "  return { declare() {}, sample() {}, pose: () => kit.stand(at(0, 0, 0)), camera: cam, cues() {}, reads: [], storyboard: { part: { label: 'a', what: 'b', uses: 'c' }, frames: [], hits: [] } };",
+      "}",
+    ].join("\n"));
+    writeFileSync(join(tmp, "film.json"), JSON.stringify({
+      id: "v0827-check", step: "story", template: "isnail-30", theme: "x-desktop",
+      format: { fps: 30, bpm: 120, duration: 30, size: [1920, 1080] },
+      toy: "toy.json",
+      profile: { name: "季白羽", handle: "newbeeyu", bio: ["独立开发"], avatar: "assets/avatar.png" },
+      posts: { pinned: { title: "p", count: "1万", cover: "assets/a.jpg" }, retro: { title: "r", count: "1万" } },
+      counter: { value: 1, unit: "万", label: "阅读", display: "1万" },
+      story: {
+        profilePage: false,
+        events: { cut: 24.3833 },
+        camera2: { target: [0, 0.14, 0], dist: 1.38, elev: 5, az: 0 },
+        segments: [{ beat: "beats/intro.js", bars: 12 }, { story: [24, "end"] }],
+      },
+      cta: {
+        layout: "two-column",
+        slogan: [{ text: "独立开发", paper: "cream" }],
+        name: { text: "季白羽", paper: "cream" },
+        handle: { text: "@newbeeyu", paper: "blue" },
+        prop: { kind: "plinth" },
+      },
+      branding: { logo: "M0 0h1v1z" },
+    }));
+
+    const beatkitUrl = new URL("../skills/creator-toy-intro/engine/lib/beatkit.js", import.meta.url).href;
+    const bkRes = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const kit = await import(${JSON.stringify(beatkitUrl)});
+         const g = { adv: () => 0.9, has: () => true, geo: () => ({ type: "curve", rings: [[[0,0],[0.4,0],[0.4,0.7],[0,0.7]]], depth: 0.002, bevel: 0.0002 }) };
+         const added = [];
+         const add = (o) => added.push(o);
+         kit.bannerLine(g, "测试", { color: "#FFFFFF", plateColor: "#1B2434" }).declare(add, "b_soft");
+         kit.bannerLine(g, "测试", { color: "#FFFFFF", plateColor: "#1B2434", rawInk: true }).declare(add, "b_raw");
+         kit.bannerLine(g, "测试", { color: "#14161A", plateColor: "#F3EAD7" }).declare(add, "b_light");
+         const colOf = (p) => added.find((o) => o.name.startsWith(p) && o.letter)?.mat?.color;
+         console.log(JSON.stringify({ soft: colOf("b_soft"), raw: colOf("b_raw"), light: colOf("b_light") }));`,
+      ],
+      { env: { ...process.env, FILM: tmp }, encoding: "utf8" }
+    );
+    assert.equal(bkRes.status, 0, bkRes.stderr || bkRes.stdout);
+    const inkOut = JSON.parse(bkRes.stdout.trim().split("\n").at(-1));
+    assert.equal(inkOut.soft, "#ECECEC", "stark #FFFFFF ink on dark plate softens below 0.85 bloom knee");
+    assert.equal(inkOut.raw, "#FFFFFF", "rawInk: true preserves #FFFFFF");
+    assert.equal(inkOut.light, "#14161A", "dark ink on light paper stays untouched");
+
+    const chkPath = join(root, "skills/creator-toy-intro/engine/scripts/check.mjs");
+    const chkRes = spawnSync(process.execPath, [chkPath], {
+      cwd: root,
+      env: { ...process.env, FILM: tmp, SKILL: join(root, "skills/creator-toy-intro") },
+      encoding: "utf8",
+    });
+    assert.equal(chkRes.status, 0, chkRes.stdout + chkRes.stderr);
+    assert.match(chkRes.stdout, /the end-card segment starts at 24\.00 s before story\.events\.cut \(24\.38 s\)/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -7,10 +7,11 @@ and the rubric with the form to answer in.
 The sheets come from the animatic (step 4), or with --final from the finished
 film (step 5). With neither, they come from the preview frames.
 
-usage: FILM=<film folder> python3 engine/scripts/review.py [--final]
+usage: FILM=<film folder> python3 engine/scripts/review.py [--final] [--stage <dir>]
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,8 +31,9 @@ OUT = B / "review"
 TL = json.loads((B / "timeline.json").read_text())
 DUR, FPS = TL["DURATION"], TL["FPS"]
 W_, H_ = F["format"]["size"]
-EVERY, COLS, ROWS = 0.5, 5, 4  # a frame every half second, 20 to a sheet (10 s)
-TH = (320, round(320 * H_ / W_)) if W_ >= H_ else (round(220 * W_ / H_), 220)
+EVERY = 0.5  # a frame every half second, 20 to a sheet (10 s)
+COLS, ROWS = (4, 5) if W_ >= H_ else (5, 4)
+TH = (480, round(480 * H_ / W_)) if W_ >= H_ else (round(360 * W_ / H_), 360)
 
 
 def label(im, text):
@@ -59,7 +61,7 @@ def sheets(shots):
             im = label(Image.open(p).convert("RGB").resize(TH, Image.LANCZOS), f"{t:.1f} s")
             sheet.paste(im, ((i % COLS) * TH[0], (i // COLS) * TH[1]))
         path = OUT / f"sheet-{k // per + 1:02d}.jpg"
-        sheet.save(path, quality=85)
+        sheet.save(path, quality=88)
         paths.append((path, part[0][0], part[-1][0]))
     return paths
 
@@ -67,26 +69,44 @@ def sheets(shots):
 def from_video(video):
     tmp = Path(tempfile.mkdtemp())
     subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vf", f"fps={1 / EVERY}", str(tmp / "%04d.png")], check=True)
-    return [(i * EVERY, p) for i, p in enumerate(sorted(tmp.glob("*.png")))]
+    return tmp, [(i * EVERY, p) for i, p in enumerate(sorted(tmp.glob("*.png")))]
 
+
+stage_dir = None
+if "--stage" in sys.argv:
+    s_idx = sys.argv.index("--stage")
+    if s_idx + 1 >= len(sys.argv) or sys.argv[s_idx + 1].startswith("--"):
+        raise SystemExit("usage: python3 engine/scripts/review.py [--final] [--stage <dir>]")
+    stage_dir = Path(sys.argv[s_idx + 1]).resolve()
 
 final = FILM / F.get("output", "out/film.mp4")
 animatic = B / "storyboard/animatic.mp4"
+video_tmp = None
 if "--final" in sys.argv:
     if not final.exists():
         raise SystemExit(f"no {final.relative_to(FILM)} yet: finish the film first (or leave out --final)")
-    source, shots = f"the finished film ({final.name})", from_video(final)
+    video_tmp, shots = from_video(final)
+    source = f"the finished film ({final.name})"
+    blind_source = "the finished film"
     source_mtime = final.stat().st_mtime
 elif animatic.exists():
-    source, shots = "the animatic (EEVEE, a third of the size: the light and materials are close to the final, not the same)", from_video(animatic)
+    video_tmp, shots = from_video(animatic)
+    source = "the animatic (EEVEE, a third of the size: the light and materials are close to the final, not the same)"
+    blind_source = source
     source_mtime = animatic.stat().st_mtime
 else:
     previs = sorted((B / "previs").glob("*.png"))
     if not previs:
         raise SystemExit("nothing to look at yet: render the preview frames or the animatic first (references/storyboard.md)")
-    source, shots = "the preview frames (Cycles, half size; only these moments)", [((int(p.stem) - 1) / FPS, p) for p in previs]
+    source = "the preview frames (Cycles, half size; only these moments)"
+    blind_source = source
+    shots = [((int(p.stem) - 1) / FPS, p) for p in previs]
     source_mtime = max(p.stat().st_mtime for p in previs)
-made = sheets(shots)
+try:
+    made = sheets(shots)
+finally:
+    if video_tmp is not None:
+        shutil.rmtree(video_tmp, ignore_errors=True)
 
 # the film's parts: its segments, or the template's own parts on the story's events, their {names} filled as on the page
 class Fill(dict):
@@ -161,15 +181,16 @@ earlier = ("\n## The films made before (in words)\n\nIs this film one of them ag
 
 # a first viewing, blind (references/review.md): the sheets and six questions, nothing of what the film means
 # to say. What that viewer answers (build/review-blind.txt) comes back into the review, beside the line it meant
-(B / "review-blind.md").write_text(f"""# A first viewing, blind
+def make_blind_text(sheet_items):
+    return f"""# A first viewing, blind
 
 You have not been told what this film is meant to say: that is the point. It is a short film that introduces
-someone. Look at these sheets in order ({source}, a frame every {EVERY:g} s, each labelled with its time), and at
+someone. Look at these sheets in order ({blind_source}, a frame every {EVERY:g} s, each labelled with its time), and at
 nothing else: anything more you read about the film spoils the viewing. Answer as the viewer you are, from what
 you saw: what you understood, not what you guess was meant. "Nowhere", "nothing" and "I could not tell" are
 answers, and "I was lost at 14 s" is worth more than praise.
 
-""" + "\n".join(f"- `{p_}` ({a:.1f}–{z:.1f} s)" for p_, a, z in made) + f"""
+""" + "\n".join(f"- `{p_}` ({a:.1f}–{z:.1f} s)" for p_, a, z in sheet_items) + f"""
 
 Then answer, in {F.get('language', 'zh-Hans')}:
 1. In one sentence, as you would tell a friend: who is this? (「就是那个……的人」)
@@ -180,32 +201,36 @@ Then answer, in {F.get('language', 'zh-Hans')}:
 6. Cover every word on screen: which stretches still say something, and which say nothing?
 
 Save the answers as build/review-blind.txt, six lines.
-""")
+"""
+
+
+(B / "review-blind.md").write_text(make_blind_text(made))
 blind_path = B / "review-blind.txt"
 blind_said = blind_path.read_text().strip() if blind_path.exists() else None
 blind_stale = bool(blind_said) and blind_path.stat().st_mtime + 1.0 < source_mtime
 retold = (direction or {}).get("retold")
-planted = ""
-if retold or blind_said:
-    blind_hdr = (
-        "A viewer told nothing, who saw an EARLIER cut before this render (stale — re-run build/review-blind.md for this cut), answered:"
-        if blind_stale else
-        "A viewer told nothing, who saw only the sheets, answered:"
-    )
-    planted = "\n## The line it means to plant, and what a blind viewer said\n\n" \
-        + (f"It means a viewer to say: {retold}\n\n" if retold else "It names no line a viewer would retell (story.direction.retold).\n\n") \
-        + (f"{blind_hdr}\n\n```\n{blind_said}\n```\n" if blind_said
-           else "No blind viewing yet: give build/review-blind.md to a viewer who is told nothing (before this brief), and save the answer as build/review-blind.txt.\n")
-# the story as it was seen on paper before anything was built (references/frames.md): the reviewer holds the film
-# beside it. A film may frame things better than its paper did; it may not shrink them
 _paper = [f for f in (direction or {}).get("frames") or [] if isinstance(f, dict) and f.get("picture") and (B.parent / f["picture"]).is_file()]
-if _paper:
-    planted += "\n## The story on paper\n\nThe story was chosen from these frames, drawn before anything was built. Open each and hold the film's sheets\n" \
-        "beside it: is the film as full, the toy as big, their material as large? Name each one the film shrank.\n\n" \
-        + "\n".join(f"- `{(B.parent / f['picture']).resolve()}`" + (f" ({f['at'][0]:g}–{f['at'][1]:g} s)" if isinstance(f.get("at"), list) and len(f["at"]) == 2 else "")
-                     + (" · the image to remember" if f.get("key") else "") + (f": {f['seen']}" if f.get("seen") else "") for f in _paper) + "\n"
 
-brief = f"""# Review: {prof.get('name', F.get('id', 'the film'))}'s intro film
+
+def make_rubric_text(sheet_items, paper_paths):
+    planted = ""
+    if retold or blind_said:
+        blind_hdr = (
+            "A viewer told nothing, who saw an EARLIER cut before this render (stale — re-run build/review-blind.md for this cut), answered:"
+            if blind_stale else
+            "A viewer told nothing, who saw only the sheets, answered:"
+        )
+        planted = "\n## The line it means to plant, and what a blind viewer said\n\n" \
+            + (f"It means a viewer to say: {retold}\n\n" if retold else "It names no line a viewer would retell (story.direction.retold).\n\n") \
+            + (f"{blind_hdr}\n\n```\n{blind_said}\n```\n" if blind_said
+               else "No blind viewing yet: give build/review-blind.md to a viewer who is told nothing (before this brief), and save the answer as build/review-blind.txt.\n")
+    if _paper:
+        planted += "\n## The story on paper\n\nThe story was chosen from these frames, drawn before anything was built. Open each and hold the film's sheets\n" \
+            "beside it: is the film as full, the toy as big, their material as large? Name each one the film shrank.\n\n" \
+            + "\n".join(f"- `{pp}`" + (f" ({f['at'][0]:g}–{f['at'][1]:g} s)" if isinstance(f.get("at"), list) and len(f["at"]) == 2 else "")
+                         + (" · the image to remember" if f.get("key") else "") + (f": {f['seen']}" if f.get("seen") else "")
+                         for f, pp in zip(_paper, paper_paths)) + "\n"
+    return f"""# Review: {prof.get('name', F.get('id', 'the film'))}'s intro film
 
 You review a short film on your own, with fresh eyes. Read this file and the
 pictures it names, nothing else.
@@ -220,12 +245,11 @@ The words on screen are in {F.get('language', 'zh-Hans')}.
 
 {source}, a frame every {EVERY:g} s, each labelled with its time:
 
-""" + "\n".join(f"- `{p}` ({a:.1f}–{z:.1f} s)" for p, a, z in made) + """
+""" + "\n".join(f"- `{p}` ({a:.1f}–{z:.1f} s)" for p, a, z in sheet_items) + """
 
 ## The film's parts
 
 """ + "\n".join(f"- {p}" for p in parts) + narrative + planted + earlier + f"""
-
 ## The sound cues (time in s, then what)
 
 {cues}
@@ -240,7 +264,38 @@ The words on screen are in {F.get('language', 'zh-Hans')}.
 
 {rubric}
 """
-(B / "review.md").write_text(brief)
+
+
+(B / "review.md").write_text(make_rubric_text(made, [(B.parent / f["picture"]).resolve() for f in _paper]))
+if stage_dir is not None:
+    if stage_dir.exists():
+        for sub in ("blind", "rubric"):
+            if (stage_dir / sub).exists():
+                shutil.rmtree(stage_dir / sub)
+    blind_sheets = stage_dir / "blind" / "sheets"
+    rubric_sheets = stage_dir / "rubric" / "sheets"
+    rubric_frames = stage_dir / "rubric" / "frames"
+    blind_sheets.mkdir(parents=True, exist_ok=True)
+    rubric_sheets.mkdir(parents=True, exist_ok=True)
+    staged_blind_made, staged_rubric_made = [], []
+    for p_, a, z in made:
+        b_dst = blind_sheets / p_.name
+        r_dst = rubric_sheets / p_.name
+        shutil.copy2(p_, b_dst)
+        shutil.copy2(p_, r_dst)
+        staged_blind_made.append((b_dst, a, z))
+        staged_rubric_made.append((r_dst, a, z))
+    staged_paper_paths = []
+    if _paper:
+        rubric_frames.mkdir(parents=True, exist_ok=True)
+        for idx, f in enumerate(_paper, 1):
+            src_fp = (B.parent / f["picture"]).resolve()
+            dst_fp = rubric_frames / f"{idx:02d}-{src_fp.name}"
+            shutil.copy2(src_fp, dst_fp)
+            staged_paper_paths.append(dst_fp)
+    (stage_dir / "blind" / "review-blind.md").write_text(make_blind_text(staged_blind_made))
+    (stage_dir / "rubric" / "review.md").write_text(make_rubric_text(staged_rubric_made, staged_paper_paths))
+    print(f"staged → {stage_dir}/blind/review-blind.md and {stage_dir}/rubric/review.md")
 print(f"review → build/review.md, {len(made)} sheet(s) in build/review/ from {source.split(' (')[0]}")
 if not blind_said:
     print("first give build/review-blind.md to a viewer who is told nothing, and save the answer as build/review-blind.txt")

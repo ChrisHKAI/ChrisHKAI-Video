@@ -72,9 +72,13 @@ unlinks only the stale changed frames before launching Blender. When a remote
 multi-GPU Blender wrapper (such as `colab-blender`) is installed, **always keep
 using it by default for `render` and `sample`—never set `COLAB_LOCAL=1` unless
 the user explicitly asks to render locally** (`colab-blender` already skips
-`build/final/`, `build/render/`, and `build/sample/`; if a custom remote
+`build/final/`, `build/render/`, and `build/sample/`, and `scene.py` +
+`engine/lib/pngpack.py` automatically recompress any oversized level-0 PNGs
+in-place down to compact lossless `zlib` PNGs so 60-frame cloud shards download
+in seconds instead of hitting remote kernel idle timeouts; `run.mjs sample -- --resume`
+also preserves finished frames inside `[from, to]` on retry). If a custom remote
 wrapper bundles `build/`, remove `build/final/` beforehand rather than forcing
-`COLAB_LOCAL=1`).
+`COLAB_LOCAL=1`.
 
 ### The light
 

@@ -886,6 +886,7 @@ def plaque(
     pad_y=None,
     div_gap=56,
     div_rgba=(251, 191, 36, 105),
+    divider="bar",
     top_rgb=(23, 35, 56),
     bot_rgb=(13, 21, 36),
     sheen_rgb=(253, 230, 138),
@@ -897,6 +898,8 @@ def plaque(
     `segments`: list of column groups; each column is a list of tokens:
       - `(text, pil_font, (r, g, b)[, gap_px_at_2x])`
       - `("star", outer_radius_px_at_2x, (r, g, b)[, gap_px_at_2x])`
+    `divider`: `"bar"` (default vertical separator), `"dot"` (circular separator dot that phone OCR never mistakes for
+    `1`/`|`), or `None`/`"none"` (whitespace gap only).
     """
     probe = ImageDraw.Draw(Image.new("RGBA", (16, 16)))
     seg_layouts = []
@@ -933,7 +936,9 @@ def plaque(
         min_top, max_bot = 0, int(h2x * 0.4)
     if pad_y is not None:
         h2x = max(64, int(math.ceil(((max_bot - min_top) + 2.0 * float(pad_y)) / 4.0) * 4))
-    div_w = 4
+    div_mode = "none" if divider in (None, "", "none") else str(divider).lower()
+    div_r = max(5, int(round(h2x * 0.028)))
+    div_w = 0 if div_mode == "none" else (2 * div_r if div_mode == "dot" else 4)
     total_w = sum(sw for sw, _ in seg_layouts) + max(0, len(seg_layouts) - 1) * (2 * div_gap + div_w)
     w2x = max(64, int(math.ceil((total_w + 2 * pad_x) / 4.0) * 4))
 
@@ -966,8 +971,11 @@ def plaque(
                 x += w_tok
         if s_idx + 1 < len(seg_layouts):
             x += div_gap
-            dh = int(h2x * 0.44)
-            d.rounded_rectangle((x, cy - dh / 2, x + div_w, cy + dh / 2), radius=2, fill=div_rgba)
+            if div_mode == "dot":
+                d.ellipse((x, cy - div_r, x + 2 * div_r, cy + div_r), fill=div_rgba)
+            elif div_mode != "none":
+                dh = int(h2x * 0.44)
+                d.rounded_rectangle((x, cy - dh / 2, x + div_w, cy + dh / 2), radius=2, fill=div_rgba)
             x += div_w + div_gap
 
     return im.resize((max(1, w2x // 2), max(1, h2x // 2)), Image.Resampling.LANCZOS).convert("RGB")

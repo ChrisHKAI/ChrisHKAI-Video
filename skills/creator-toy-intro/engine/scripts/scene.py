@@ -32,6 +32,7 @@ from film import FILM, FILM_JSON  # noqa: E402  the film workspace (FILM env var
 import toyblend  # noqa: E402  the pet and sculpt kits' shapes and paint
 import look as lighting  # noqa: E402  the light, shared with the look-dev
 import device  # noqa: E402  which GPU Cycles renders on, shared with the look-dev
+import pngpack  # noqa: E402  lossless stdlib PNG recompression when remote wrappers write level-0 IDATs
 
 ROOT = FILM
 argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
@@ -99,7 +100,9 @@ scene.render.motion_blur_shutter = 0.5
 scene.render.motion_blur_position = "CENTER"
 scene.render.film_transparent = False
 scene.render.image_settings.file_format = "PNG"
+scene.render.image_settings.color_mode = "RGBA" if scene.render.film_transparent else "RGB"
 scene.render.image_settings.color_depth = "8"
+scene.render.image_settings.compression = 85
 # the light (engine/lib/look.py: film.json "look", references/render.md "The light"), shared with the look-dev
 LOOK = lighting.Look(FILM_JSON, arg, FILM)
 lighting.view(scene, LOOK)
@@ -1288,8 +1291,10 @@ if spec:
     for n, f in enumerate(todo, 1):
         t0 = time.time()
         scene.frame_set(f)
-        scene.render.filepath = str(OUT / f"{f:04d}.png")
+        out_png = OUT / f"{f:04d}.png"
+        scene.render.filepath = str(out_png)
         bpy.ops.render.render(write_still=True)
+        pngpack.recompress_png_inplace(out_png)
         took = time.time() - t0
         usual = sorted(recent)[len(recent) // 2] if len(recent) >= 3 else None
         if usual and took > max(5 * usual, usual + 120):

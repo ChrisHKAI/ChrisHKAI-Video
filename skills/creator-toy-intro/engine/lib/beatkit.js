@@ -100,9 +100,26 @@ function antiGlarePlate(plateHex, inkHex, raw = false) {
   return "#" + [pr, pg, pb].map((c) => Math.round(c * k).toString(16).padStart(2, "0")).join("").toUpperCase();
 }
 
+// Tone stark-white/cream 3D plaque lettering (`#FFFFFF`, `#FFF6EE`) just below finish.py's 0.85 bloom knee (`maxC <= 236`,
+// linear luma <= 0.843) on dark/saturated plates so post-bloom halation never thickens dense CJK strokes at 360p phone size.
+function antiGlareInk(inkHex, plateHex, raw = false) {
+  if (raw || typeof inkHex !== "string" || !/^#[0-9a-fA-F]{6}$/.test(inkHex)) return inkHex;
+  const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [ir, ig, ib] = rgb(inkHex);
+  const maxC = Math.max(ir, ig, ib);
+  if (maxC <= 236) return inkHex;
+  if (typeof plateHex === "string" && /^#[0-9a-fA-F]{6}$/.test(plateHex)) {
+    const [pr, pg, pb] = rgb(plateHex);
+    const plateLuma = (0.2126 * pr + 0.7152 * pg + 0.0722 * pb) / 255;
+    if (plateLuma > 0.65) return inkHex;
+  }
+  const k = 236 / maxC;
+  return "#" + [ir, ig, ib].map((c) => Math.round(c * k).toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+
 // centred, flush-mounted 3D counter + label badge: outline-free micro-relief letters rooted cleanly into a matte paper
 // backing plate (< 1 mm front relief + shadow: false so Key-Sun shadows never plug < 2 mm CJK counter holes) and level by default
-export function readoutBadge(glyph, { from = 1, to, fmt, label = "", em = 0.056, labelEm = em * 0.78, gap = em * 0.36, padX = em * 1.1, padY = em * 0.45, depth = 0.006 } = {}) {
+export function readoutBadge(glyph, { from = 1, to, fmt, label = "", em = 0.056, labelEm = em * 0.78, gap = em * 0.36, padX = em * 1.1, padY = em * 0.45, depth = 0.006, plateColor: defPlate = "#FF4500", numColor: defNum = "#FFFFFF", labelColor: defLbl = "#FFD166", rawPlate: defRawPlate = false, rawInk: defRawInk = false } = {}) {
   const num = readout({ fmt, from, to, em, adv: glyph.adv });
   const ln = label ? makeLine(glyph, label, labelEm, { edge: 0, track: 0.08 }) : null;
   const letterDepth = Math.max(em * 0.045, 0.0014);
@@ -113,14 +130,16 @@ export function readoutBadge(glyph, { from = 1, to, fmt, label = "", em = 0.056,
   let hasOutline = false;
   return {
     num, ln, numW, lblW, gap, textW, plateSize, em,
-    declare(add, prefix = "badge", { plateColor = "#FF4500", numColor = "#FFFFFF", labelColor = "#FFD166", outline = false, withOutline = false, rawPlate = false } = {}) {
+    declare(add, prefix = "badge", { plateColor = defPlate, numColor = defNum, labelColor = defLbl, outline = false, withOutline = false, rawPlate = defRawPlate, rawInk = defRawInk } = {}) {
       hasOutline = Boolean(withOutline && outline);
       const safePlate = antiGlarePlate(plateColor, numColor, rawPlate);
+      const safeNum = antiGlareInk(numColor, safePlate, rawInk);
+      const safeLbl = antiGlareInk(labelColor, safePlate, rawInk);
       const inkFinish = { on: plateColor, side: null, rough: 0.42, coat: 0.12, shadow: false };
       for (const n of num.names) {
-        add({ name: `${prefix}_${n.name}`, letter: n.key.split(":")[1], geo: glyph.geo(n.key, em, letterDepth, letterBevel), mat: { type: "type", color: numColor, emit: 0.0, ...inkFinish }, anim: true, step: true, pop: true });
+        add({ name: `${prefix}_${n.name}`, letter: n.key.split(":")[1], geo: glyph.geo(n.key, em, letterDepth, letterBevel), mat: { type: "type", color: safeNum, emit: 0.0, ...inkFinish }, anim: true, step: true, pop: true });
       }
-      if (ln) declLine(add, `${prefix}_lbl`, ln, { color: labelColor, emit: 0.0, depth: letterDepth, bevel: letterBevel, outline: hasOutline ? outline : false, edge: 0.07, finish: inkFinish });
+      if (ln) declLine(add, `${prefix}_lbl`, ln, { color: safeLbl, emit: 0.0, depth: letterDepth, bevel: letterBevel, outline: hasOutline ? outline : false, edge: 0.07, finish: inkFinish });
       add({ name: `${prefix}_plate`, geo: { type: "roundBox", size: plateSize, radius: plateSize[1] * 0.16 }, mat: { type: "paper", color: safePlate }, anim: true });
     },
     put(put, prefix, val, centerWorld, eyeWorld, scale = 1, { level = true } = {}) {
@@ -153,7 +172,7 @@ export function readoutBadge(glyph, { from = 1, to, fmt, label = "", em = 0.056,
 }
 // centred, flush-mounted 3D text banner plaque: outline-free micro-relief letters on a matte paper plate (shadow: false so
 // Key-Sun shadows never plug CJK counters like 前/程/序/员 on light plates), optically centred and level by default
-export function bannerLine(glyph, text, { em = 0.032, edge = 0.07, track = 0.08, padX = em * 1.15, padY = em * 0.52, depth = 0.006 } = {}) {
+export function bannerLine(glyph, text, { em = 0.032, edge = 0.07, track = 0.08, padX = em * 1.15, padY = em * 0.52, depth = 0.006, plateColor: defPlate = "#241232", color: defColor = "#FFFFFF", emit: defEmit = 0.0, rawPlate: defRawPlate = false, rawInk: defRawInk = false } = {}) {
   const ln = makeLine(glyph, text, em, { edge: 0, track });
   const letterDepth = Math.max(em * 0.045, 0.0014);
   const letterBevel = Math.min(0.00018, em * 0.005);
@@ -162,10 +181,11 @@ export function bannerLine(glyph, text, { em = 0.032, edge = 0.07, track = 0.08,
   let hasOutline = false;
   return {
     ln, em, plateSize,
-    declare(add, prefix = "ban", { plateColor = "#241232", color = "#FFFFFF", outline = false, withOutline = false, emit = 0.0, rawPlate = false } = {}) {
+    declare(add, prefix = "ban", { plateColor = defPlate, color = defColor, outline = false, withOutline = false, emit = defEmit, rawPlate = defRawPlate, rawInk = defRawInk } = {}) {
       hasOutline = Boolean(withOutline && outline);
       const safePlate = antiGlarePlate(plateColor, color, rawPlate);
-      declLine(add, `${prefix}_ln_`, ln, { color, emit, depth: letterDepth, bevel: letterBevel, outline: hasOutline ? outline : false, edge, finish: { on: plateColor, side: null, rough: 0.42, coat: 0.12, shadow: false } });
+      const safeInk = antiGlareInk(color, safePlate, rawInk);
+      declLine(add, `${prefix}_ln_`, ln, { color: safeInk, emit, depth: letterDepth, bevel: letterBevel, outline: hasOutline ? outline : false, edge, finish: { on: plateColor, side: null, rough: 0.42, coat: 0.12, shadow: false } });
       add({ name: `${prefix}_plate`, geo: { type: "roundBox", size: plateSize, radius: plateSize[1] * 0.16 }, mat: { type: "paper", color: safePlate }, anim: true });
     },
     put(put, prefix, centerWorld, eyeWorld, scale = 1, { level = true } = {}) {
@@ -417,9 +437,13 @@ export function toyFrom(o, park) {
 }
 
 // a camera from keys in the beat's seconds: [{ t, target: world point, dist m,
-// elev deg, az deg, fstop? }] (one key holds still); shakes [[t, strength]]
+// elev deg, az deg, fstop? }] (one key or a single pose object holds still); shakes [[t, strength]]
 export function cameraFrom(keys, { fov, aspect, shakes = [] }) {
-  const ks = (keys.length === 1 ? [keys[0], { ...keys[0], t: keys[0].t + 1 }] : keys).map((k) => ({ fstop: 5.6, ...k }));
+  const list = keys && typeof keys === "object" && !Array.isArray(keys) ? [{ t: keys.t ?? 0, ...keys }] : keys;
+  if (!Array.isArray(list) || list.length === 0) {
+    throw new Error("cameraFrom(keys, ...) expects a non-empty array of { t, target, dist, elev, az } keyframes");
+  }
+  const ks = (list.length === 1 ? [list[0], { ...list[0], t: (list[0].t ?? 0) + 1 }] : list).map((k) => ({ fstop: 5.6, ...k }));
   return makeCamera({ shots: [{ start: -Infinity, keys: ks, target: (k) => k.target }], fov, shakes, aspect });
 }
 

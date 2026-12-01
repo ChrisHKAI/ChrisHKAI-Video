@@ -4303,6 +4303,107 @@ export function describeHeroSelfClashes(items) {
 }
 
 /**
+ * Detect sustained stretches (>= 0.75 s) on custom-beat or CTA stages where a toy with a directional head/face
+ * stands with its back turned toward the camera (> ~125° away, cos < -0.57), hiding its eyes and turning the
+ * character into an unreadable rear silhouette. Exempts the template's X-page / Act-3 wall stage (|x| < 8 m),
+ * active spins, fast runs, and airborne leaps.
+ */
+export function backTurnedHero(anim, { toy = "hero", maxBackCos = -0.57, minSecs = 0.75, every = 2 } = {}) {
+  const objects = new Map(anim.objects.map((o) => [o.name, o]));
+  if (!objects.has(toy) || !objects.has("camera") || !(anim.fps > 0)) return [];
+  const under = (o, root) => { for (let p = o; p; p = objects.get(p.parent)) if (p.name === root) return true; return false; };
+  const hasFace = anim.objects.some((o) => o.name !== toy && under(o, toy) && /(?:^|_)(?:head|face|eye|visor|brow|snout|beak|muzzle|mouth|nose|glasses|lens)/i.test(o.name));
+  if (!hasFace) return [];
+
+  const sampleAt = trackReader(anim), SUB = anim.sub ?? 1;
+  const worldOf = (name, s, memo) => {
+    if (memo.has(name)) return memo.get(name);
+    const o = objects.get(name);
+    const local = sampleAt(name, s) ?? unpack(o.tr);
+    const w = o.parent && o.parent !== "root" ? compose(worldOf(o.parent, s, memo), local) : local;
+    memo.set(name, w);
+    return w;
+  };
+  const headName = objects.has(`${toy}_head`) ? `${toy}_head` : null;
+  const stepDt = Math.max(1 / anim.fps, every / anim.fps);
+  const wrapAngle = (a) => {
+    let d = a;
+    while (d > Math.PI) d -= 2 * Math.PI;
+    while (d < -Math.PI) d += 2 * Math.PI;
+    return d;
+  };
+
+  let prev = null, cur = null;
+  const out = [];
+  const close = () => { if (cur) { out.push(cur); cur = null; } };
+
+  for (let f = 0; f < anim.frames; f += every) {
+    const s = f * SUB, t = f / anim.fps, memo = new Map();
+    const heroW = worldOf(toy, s, memo);
+    if (Math.min(...heroW.s.map(Math.abs)) < 0.25 || Math.abs(heroW.p[0]) < 8.0) {
+      prev = null;
+      close();
+      continue;
+    }
+    const camW = worldOf("camera", s, memo);
+    const bodyFwd = rot(heroW.q, [0, 0, 1]);
+    const bodyLen = Math.hypot(bodyFwd[0], bodyFwd[2]);
+    if (bodyLen < 0.35) { prev = null; close(); continue; }
+    let fx = bodyFwd[0] / bodyLen, fz = bodyFwd[2] / bodyLen;
+    if (headName) {
+      const headW = worldOf(headName, s, memo);
+      if (Math.min(...headW.s.map(Math.abs)) >= 0.25) {
+        const hf = rot(headW.q, [0, 0, 1]);
+        const hl = Math.hypot(hf[0], hf[2]);
+        if (hl >= 0.65 && ((hf[0] / hl) * fx + (hf[2] / hl) * fz) >= 0.25) {
+          fx = hf[0] / hl;
+          fz = hf[2] / hl;
+        }
+      }
+    }
+    const yaw = Math.atan2(fx, fz);
+    let moving = false;
+    if (prev) {
+      const jumpXZ = Math.hypot(heroW.p[0] - prev.p[0], heroW.p[2] - prev.p[2]);
+      if (jumpXZ >= 4.0) close();
+      else {
+        const vy = Math.abs(heroW.p[1] - prev.p[1]) / stepDt;
+        const vxz = jumpXZ / stepDt;
+        const wy = Math.abs(wrapAngle(yaw - prev.yaw)) / stepDt;
+        if (vy > 0.22 || vxz > 0.45 || wy > 2.0) moving = true;
+      }
+    }
+    prev = { p: heroW.p, yaw };
+    if (moving) { close(); continue; }
+
+    const toCamX = camW.p[0] - heroW.p[0], toCamZ = camW.p[2] - heroW.p[2];
+    const toCamLen = Math.hypot(toCamX, toCamZ);
+    if (toCamLen < 0.15) { close(); continue; }
+    const cos = (fx * toCamX + fz * toCamZ) / toCamLen;
+    if (cos >= maxBackCos) { close(); continue; }
+    const deg = (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI;
+    if (!cur) cur = { from: t, to: t, peak: t, cos, angle: deg };
+    else {
+      cur.to = t;
+      if (cos < cur.cos) Object.assign(cur, { cos, angle: deg, peak: t });
+    }
+  }
+  close();
+  return out
+    .filter((m) => m.to - m.from >= minSecs - 1e-6)
+    .map((m) => ({ ...m, cos: +m.cos.toFixed(3), angle: +m.angle.toFixed(1) }))
+    .sort((a, b) => a.from - b.from || a.cos - b.cos);
+}
+
+export function describeBackTurnedHero(items) {
+  return items.map((m) => ({
+    kind: "warn",
+    ...m,
+    text: `${m.from.toFixed(1)}–${m.to.toFixed(1)} s: the toy turns its back to the camera (${m.angle.toFixed(0)}° away at ${m.peak.toFixed(2)} s)`,
+  }));
+}
+
+/**
  * Maximum outward Z arm-lift angle (radians) that keeps a toy's hands visible outside its head silhouette.
  * Slender-headed toys keep the full target angle (e.g. 2.5 rad); wide-headed chibi/sculpt toys clamp
  * toward an outward Victory-V (~1.6–1.8 rad) so short arms do not disappear behind the cheeks.

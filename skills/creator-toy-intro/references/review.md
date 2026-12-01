@@ -18,6 +18,7 @@ Each time, run at most two rounds.
 FILM=<film> node <skill>/engine/run.mjs pace                # the numbers: quiet stretches, the toy alone, reading time
 FILM=<film> node <skill>/engine/run.mjs review              # → build/review.md and build/review/sheet-*.jpg
 FILM=<film> node <skill>/engine/run.mjs review -- --final   # step 5: the finished film instead of the animatic
+FILM=<film> node <skill>/engine/run.mjs review -- --final --stage <dir>  # optional: handle-free blind/ + rubric/ staging for sandboxed subagents
 ```
 
 First a blind viewing: `build/review-blind.md` gives a viewer the sheets and

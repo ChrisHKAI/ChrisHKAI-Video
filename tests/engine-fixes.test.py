@@ -2806,5 +2806,170 @@ class V0826EngineImprovementTests(unittest.TestCase):
                 self.assertLess(dims["dx"], 0.07, f"expected narrow prism local X span ~0.06 m, got {dims}")
 
 
+class V0827EngineImprovementTests(unittest.TestCase):
+    def test_pngpack_losslessly_shrinks_bloated_png_and_preserves_pixels_and_chunks(self):
+        import struct
+        import zlib
+        import numpy as np
+        from PIL import Image, PngImagePlugin
+        import pngpack
+
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "frame.png"
+            yy, xx = np.mgrid[0:180, 0:320]
+            arr = np.dstack([
+                ((xx * 3 + yy) % 256).astype(np.uint8),
+                ((yy * 2) % 256).astype(np.uint8),
+                np.full((180, 320), 28, dtype=np.uint8),
+                np.full((180, 320), 255, dtype=np.uint8),
+            ])
+            info = PngImagePlugin.PngInfo()
+            info.add_text("FilmMeta", "newbeeyu-shard")
+            Image.fromarray(arr).save(p, format="PNG", compress_level=0, pnginfo=info)
+            orig_size = p.stat().st_size
+            self.assertGreater(orig_size, 200_000)
+
+            changed = pngpack.recompress_png_inplace(p, min_bytes=50_000, level=6)
+            self.assertTrue(changed)
+            new_size = p.stat().st_size
+            self.assertLess(new_size, orig_size * 0.25)
+            raw = p.read_bytes()
+            self.assertEqual(raw[-8:-4], b"IEND")
+
+            with Image.open(p) as reloaded:
+                self.assertEqual(reloaded.info.get("FilmMeta"), "newbeeyu-shard")
+                after = np.asarray(reloaded.convert("RGBA"), dtype=np.int16)
+            self.assertEqual(int(np.max(np.abs(after - arr.astype(np.int16)))), 0)
+
+            # Second call on already-compact PNG is a clean no-op
+            self.assertFalse(pngpack.recompress_png_inplace(p, min_bytes=50_000, level=6))
+            scene_src = (SCRIPTS / "scene.py").read_text(encoding="utf-8")
+            self.assertIn("pngpack.recompress_png_inplace(out_png)", scene_src)
+
+    def test_sample_resume_preserves_existing_sample_frames_in_run_mjs(self):
+        run_src = (SKILL / "engine/run.mjs").read_text(encoding="utf-8")
+        self.assertIn('if (rest.includes("--resume")) {', run_src)
+        self.assertIn('if (m && (+m[1] < fStart || +m[1] > fEnd)) rmSync(join(sampleDir, fn), { force: true });', run_src)
+        self.assertIn('saveAnimSnapshot(fromFilm("build/anim.json"), sampleDir);', run_src)
+
+    def test_stagekit_plaque_dot_and_none_dividers_and_reading_pipe_baseline(self):
+        from unittest.mock import patch
+        from PIL import ImageFont
+        import stagekit
+
+        fnt = ImageFont.load_default()
+        segs = [[("71万阅读", fnt, (253, 230, 138))], [("12K赞", fnt, (236, 236, 236))]]
+        im_bar = stagekit.plaque(segs, divider="bar")
+        im_dot = stagekit.plaque(segs, divider="dot")
+        im_none = stagekit.plaque(segs, divider="none")
+        self.assertEqual(im_bar.mode, "RGB")
+        self.assertEqual(im_dot.mode, "RGB")
+        self.assertEqual(im_none.mode, "RGB")
+        self.assertNotEqual(im_bar.tobytes(), im_dot.tobytes())
+        self.assertNotEqual(im_dot.tobytes(), im_none.tobytes())
+
+        fake_face = None
+        for cand in ("/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/STHeiti Medium.ttc"):
+            if Path(cand).exists():
+                fake_face = (cand, 0)
+                break
+        if fake_face:
+            seen_variants = []
+
+            def fake_read(_r, paths):
+                out = {}
+                for idx, p in enumerate(paths):
+                    seen_variants.append(str(p))
+                    # Last variant ("71万阅读 | 12K赞") returns Vision's 0.30 pipe ceiling
+                    out[str(p)] = [("71万阅读 | 12K赞", 0.30)] if idx == len(paths) - 1 else [("71万阅读 · 12K赞", 1.0)]
+                return out
+
+            with patch.object(reading, "read", side_effect=fake_read):
+                base = reading.baseline(("vision", "mock"), ["71万阅读 · 12K赞"], fake_face)
+            self.assertGreaterEqual(len(seen_variants), 4, "expected ·, •, ., and | variants")
+            self.assertAlmostEqual(base["71万阅读 · 12K赞"], 0.30, places=3)
+            how, _ = reading.match("71万阅读 · 12K赞", [("71万阅读 | 12K赞", 0.30)], base["71万阅读 · 12K赞"])
+            self.assertEqual(how, "ok")
+
+    def test_review_py_480p_sheets_scrubs_blind_handle_and_stages_isolated_dirs(self):
+        if not shutil.which("ffmpeg"):
+            self.skipTest("ffmpeg not installed")
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root_tmp = Path(tmp)
+            fdir = root_tmp / "secretcreator-intro"
+            stage_dir = root_tmp / "staged-review"
+            (fdir / "build").mkdir(parents=True)
+            (fdir / "out").mkdir(parents=True)
+            (fdir / "research/frames").mkdir(parents=True)
+            Image.new("RGB", (640, 360), (24, 34, 52)).save(fdir / "research/frames/key-beat.png")
+            mp4 = fdir / "out/secretcreator.mp4"
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=navy:s=320x180:r=30:d=1.0",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(mp4),
+            ], check=True)
+            (fdir / "toy.json").write_text(json.dumps({"height": 0.12, "colors": {"body": "#3B82F6"}}))
+            (fdir / "build/timeline.json").write_text(json.dumps({
+                "DURATION": 1.0, "FPS": 30, "BPM": 120, "BAR": 2.0,
+                "EV": {"cut": 0.5, "final": 0.8},
+                "SEGMENTS": [{"kind": "beat", "f0": 0.0, "f1": 1.0, "beat": "beats/hook.js", "why": "open"}],
+                "cues": [{"t": 0.2, "kind": "pop"}],
+            }))
+            (fdir / "build/anim.json").write_text(json.dumps({
+                "fps": 30, "sub": 1, "frames": 30, "samples": 30,
+                "objects": [], "tracks": {}, "scalars": {},
+            }))
+            (fdir / "film.json").write_text(json.dumps({
+                "id": "secretcreator",
+                "template": "isnail-30",
+                "theme": "x-desktop",
+                "language": "zh-Hans",
+                "output": "out/secretcreator.mp4",
+                "format": {"fps": 30, "bpm": 120, "duration": 1.0, "size": [1920, 1080]},
+                "toy": "toy.json",
+                "profile": {"name": "神秘作者", "handle": "secretcreator"},
+                "cta": {"slogan": [{"text": "测试标语"}], "prop": {"kind": "plinth"}},
+                "story": {
+                    "direction": {
+                        "retold": "就是那个做测试的人",
+                        "frames": [{"picture": "research/frames/key-beat.png", "at": [0, 1], "key": True, "seen": "hero wave"}],
+                    },
+                },
+            }))
+
+            r = subprocess.run(
+                [sys.executable, str(SCRIPTS / "review.py"), "--final", "--stage", str(stage_dir)],
+                env={**os.environ, "FILM": str(fdir), "SKILL": str(SKILL)},
+                capture_output=True, text=True, check=True,
+            )
+            self.assertIn("staged →", r.stdout)
+
+            # 1) Contact sheet uses 480px-wide landscape cells (4 cols = 1920 px wide)
+            with Image.open(fdir / "build/review/sheet-01.jpg") as sheet1:
+                self.assertEqual(sheet1.width, 1920)
+                self.assertEqual(sheet1.height, 270)  # 2 frames -> 1 row of 270 px
+
+            # 2) Workspace review-blind.md omits `(secretcreator.mp4)`, while review.md keeps it
+            ws_blind = (fdir / "build/review-blind.md").read_text(encoding="utf-8")
+            ws_rubric = (fdir / "build/review.md").read_text(encoding="utf-8")
+            self.assertNotIn("secretcreator.mp4", ws_blind)
+            self.assertIn("secretcreator.mp4", ws_rubric)
+
+            # 3) Staged blind directory is 100% free of creator handle & workspace folder name!
+            staged_blind = (stage_dir / "blind/review-blind.md").read_text(encoding="utf-8")
+            self.assertNotIn("secretcreator", staged_blind)
+            self.assertFalse((stage_dir / "blind/review.md").exists())
+            self.assertTrue((stage_dir / "blind/sheets/sheet-01.jpg").is_file())
+            self.assertIn(str(stage_dir / "blind/sheets/sheet-01.jpg"), staged_blind)
+
+            # 4) Staged rubric directory includes copied sheets and paper frames with valid local paths
+            staged_rubric = (stage_dir / "rubric/review.md").read_text(encoding="utf-8")
+            self.assertTrue((stage_dir / "rubric/sheets/sheet-01.jpg").is_file())
+            self.assertTrue((stage_dir / "rubric/frames/01-key-beat.png").is_file())
+            self.assertIn(str(stage_dir / "rubric/sheets/sheet-01.jpg"), staged_rubric)
+            self.assertIn(str(stage_dir / "rubric/frames/01-key-beat.png"), staged_rubric)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

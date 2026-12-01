@@ -12,8 +12,13 @@ import { clamp01, seg, smooth, v3 } from "./math.js";
 // monotone cubic interpolation (Fritsch–Carlson) through (ts, ys)
 export function monotone(ts, ys) {
   const n = ts.length;
+  if (n === 0) return () => 0;
+  if (n === 1) return () => ys[0];
   const d = [], m = new Array(n).fill(0);
-  for (let i = 0; i < n - 1; i++) d.push((ys[i + 1] - ys[i]) / (ts[i + 1] - ts[i]));
+  for (let i = 0; i < n - 1; i++) {
+    const dt = ts[i + 1] - ts[i];
+    d.push(dt > 1e-9 ? (ys[i + 1] - ys[i]) / dt : 0);
+  }
   m[0] = d[0]; m[n - 1] = d[n - 2];
   for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
   for (let i = 0; i < n - 1; i++) {
@@ -25,8 +30,10 @@ export function monotone(ts, ys) {
     if (t <= ts[0]) return ys[0];
     if (t >= ts[n - 1]) return ys[n - 1];
     let i = 0;
-    while (t > ts[i + 1]) i++;
-    const h = ts[i + 1] - ts[i], s = (t - ts[i]) / h;
+    while (i < n - 2 && t > ts[i + 1]) i++;
+    const h = ts[i + 1] - ts[i];
+    if (h <= 1e-9) return ys[i + 1];
+    const s = (t - ts[i]) / h;
     return (2 * s ** 3 - 3 * s ** 2 + 1) * ys[i] + (s ** 3 - 2 * s ** 2 + s) * h * m[i] + (-2 * s ** 3 + 3 * s ** 2) * ys[i + 1] + (s ** 3 - s ** 2) * h * m[i + 1];
   };
 }
@@ -68,20 +75,61 @@ export function shakeAt(t, shakes) {
   return o;
 }
 
+function normalizeShotKeys(rawKeys) {
+  const list = rawKeys && typeof rawKeys === "object" && !Array.isArray(rawKeys)
+    ? [{ t: rawKeys.t ?? 0, ...rawKeys }]
+    : rawKeys;
+  if (!Array.isArray(list) || list.length === 0) {
+    throw new Error("camera keys must be a non-empty array of { t, target, dist, elev, az } keyframes");
+  }
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    const raw = list[i];
+    if (!raw || typeof raw !== "object" || typeof raw.t !== "number" || !Number.isFinite(raw.t)) {
+      throw new Error(`camera key[${i}] needs a finite numeric "t" (got ${JSON.stringify(raw?.t)})`);
+    }
+    const k = { elev: 0, az: 0, fstop: 5.6, ...raw };
+    if (i > 0) {
+      const prevRaw = list[i - 1];
+      if (k.t < prevRaw.t - 1e-6) {
+        throw new Error(`camera keys must be in non-decreasing time order: key[${i}].t (${k.t}) < key[${i - 1}].t (${prevRaw.t})`);
+      }
+      const prev = out[out.length - 1];
+      if (k.t <= prev.t + 1e-6) {
+        const samePose = k.dist === prev.dist
+          && k.elev === prev.elev
+          && k.az === prev.az
+          && k.fstop === prev.fstop
+          && JSON.stringify(k.target) === JSON.stringify(prev.target)
+          && JSON.stringify(k.frame ?? null) === JSON.stringify(prev.frame ?? null);
+        if (samePose) {
+          out[out.length - 1] = { ...k, t: prev.t };
+          continue;
+        }
+        out.push({ ...k, t: +(prev.t + 1e-4).toFixed(6) });
+        continue;
+      }
+    }
+    out.push(k);
+  }
+  return out.length === 1 ? [out[0], { ...out[0], t: out[0].t + 1 }] : out;
+}
+
 // shots: [{ start, keys, target: (key, t) → world point }], in time order;
 // fov is vertical (deg), aspect the frame's width / height;
 // returns t → { tr, pos, target, fov, fstop, focus, az }
-export function makeCamera({ shots, fov, shakes, aspect = 16 / 9 }) {
-  const curves = shots.map(({ keys }) => {
+export function makeCamera({ shots, fov = 30, shakes = [], aspect = 16 / 9 }) {
+  const normShots = shots.map((sh) => ({ ...sh, target: sh.target ?? ((k) => k.target), keys: normalizeShotKeys(sh.keys) }));
+  const curves = normShots.map(({ keys }) => {
     const ts = keys.map((k) => k.t);
     const f = (key) => monotone(ts, keys.map((k) => k[key]));
     return { ts, dist: f("dist"), elev: f("elev"), az: f("az"), fstop: f("fstop") };
   });
   return function cameraAt(t) {
     let n = 0;
-    while (n < shots.length - 1 && t >= shots[n + 1].start) n++;
-    const ks = shots[n].keys, F = curves[n];
-    const kt = (k) => shots[n].target(k, t);
+    while (n < normShots.length - 1 && t >= normShots[n + 1].start) n++;
+    const ks = normShots[n].keys, F = curves[n];
+    const kt = (k) => normShots[n].target(k, t);
     let i = 0;
     while (i < ks.length - 2 && t > ks[i + 1].t) i++;
     const a = ks[i], b = ks[i + 1];

@@ -548,9 +548,24 @@ for (const [i, step] of steps.entries()) {
       }
       const rest = more.filter((v, j) => !["--from", "--to"].includes(v) && !["--from", "--to"].includes(more[j - 1]));
       const sampleDir = fromFilm("build/sample");
-      rmSync(sampleDir, { recursive: true, force: true });
+      const fStart = Math.round(a * fps) + 1, fEnd = Math.round(b * fps);
+      const sampleSpec = `${fStart}-${fEnd}`;
+      const totalFrames = film.format.duration * fps;
+      if (rest.includes("--resume")) {
+        if (existsSync(sampleDir)) {
+          for (const fn of readdirSync(sampleDir)) {
+            const m = fn.match(/^(\d{4,})\.png$/);
+            if (m && (+m[1] < fStart || +m[1] > fEnd)) rmSync(join(sampleDir, fn), { force: true });
+          }
+        }
+        const { purged, kept, broken } = purgeStaleResumeFrames(sampleDir, ["--frames", sampleSpec, "--samples", "48", "--scale", "100", ...rest], totalFrames);
+        if (broken > 0) console.log(`(removed ${broken} truncated/mismatched sample frame(s))`);
+        if (purged > 0) console.log(`(invalidated ${purged} stale sample frame(s)${kept > 0 ? `; kept ${kept} unchanged` : ""})`);
+      } else {
+        rmSync(sampleDir, { recursive: true, force: true });
+      }
       console.log(`the sample: ${a.toFixed(1)}–${b.toFixed(1)} s at 48 samples, full size`);
-      const bArgs = ["-b", "--factory-startup", "--python-exit-code", "1", "-P", scene(), "--", "--frames", `${Math.round(a * fps) + 1}-${Math.round(b * fps)}`, "--samples", "48", "--scale", "100", "--out", "build/sample", ...rest];
+      const bArgs = ["-b", "--factory-startup", "--python-exit-code", "1", "-P", scene(), "--", "--frames", sampleSpec, "--samples", "48", "--scale", "100", "--out", "build/sample", ...rest];
       const [cmd, args] = awake(blender, bArgs);
       const fbArgs = bArgs.includes("--resume") ? bArgs : [...bArgs, "--resume"];
       const fallback = remoteFallback ? (() => { const [fc, fa] = awake(remoteFallback, fbArgs); return { bin: remoteFallback, cmd: fc, args: fa }; })() : null;
@@ -563,12 +578,16 @@ for (const [i, step] of steps.entries()) {
             if (Array.isArray(bad.frames) && bad.frames.length > 0 && bad.ranges) {
               console.error(`\n! detected ${bad.frames.length} blacked-out sample frame(s) (${bad.ranges}); unlinking and re-rendering...`);
               for (const fn of bad.frames) rmSync(join(sampleDir, `${String(fn).padStart(4, "0")}.png`), { force: true });
-              const healArgs = ["-b", "--factory-startup", "--python-exit-code", "1", "-P", scene(), "--", "--frames", bad.ranges, "--samples", "48", "--scale", "100", "--out", "build/sample", ...rest];
+              const cleanRest = rest.filter((v) => v !== "--resume");
+              const healArgs = ["-b", "--factory-startup", "--python-exit-code", "1", "-P", scene(), "--", "--frames", bad.ranges, "--samples", "48", "--scale", "100", "--out", "build/sample", ...cleanRest];
               const [hCmd, hArgs] = awake(blender, healArgs);
               const hFb = remoteFallback ? (() => { const [fc2, fa2] = awake(remoteFallback, [...healArgs, "--resume"]); return { bin: remoteFallback, cmd: fc2, args: fa2 }; })() : null;
               await runRender(hCmd, hArgs, sampleDir, { fallback: hFb });
             }
           } catch { /* ignore JSON parse errors */ }
+        }
+        if (pngCount(sampleDir) >= Math.max(1, fEnd - fStart + 1)) {
+          saveAnimSnapshot(fromFilm("build/anim.json"), sampleDir);
         }
       }
       run(...awake(PY, [fromSkill("engine/scripts/finish.py"), "--in", "build/sample", "--out", (film.output ?? "out/film.mp4").replace(/(\.mp4)?$/, "-sample.mp4")]));

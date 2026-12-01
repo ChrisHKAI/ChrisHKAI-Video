@@ -189,7 +189,19 @@ demo, their site's media library).
   dividers, and omits any inner 2D border rectangle so the 3D `framedPicture`
   bezel forms one clean frame (`palette` and `check` warn on `cramped` side
   margins and `doubleBorder` box-in-a-box plaques, while `propBlocksCard` warns
-  if a tabletop mug or laptop handle sits in front of any plaque character).
+  if a tabletop mug or laptop handle sits in front of any plaque character; pass
+  `divider="dot"` when phone OCR reads a vertical bar as `1`/`|`, and cap custom
+  showcase cards at 1–2 bold poster lines rather than 4–6 small body lines).
+  `kit.cameraFrom` and `film.json` `story.camera` / `story.camera2` accept either
+  ordered keyframe arrays (coalescing identical duplicate `t` keys and nudging
+  same-`t` step cuts automatically without `NaN` tangents) or a single static
+  `{ target, dist, elev, az }` pose object, and `readoutBadge` / `bannerLine`
+  automatically soften stark `#FFFFFF` ink on dark/mid plates just under the `0.85`
+  bloom knee (`#ECECEC`; pass `rawInk: true` to opt out). Keep settled toy poses
+  within three-quarter or side profile (`|yaw| <= 1.35 rad`, or turn `head` toward
+  the camera; `backTurnedHero` warns on `>= 0.75 s` rear silhouettes) and keep
+  custom-beat camera `dist` close enough that the toy holds ~30–45% of frame height
+  as drawn on paper.
   When drawing custom 2D UI screens or toggle cards in Pillow, use
   `stagekit.draw_text()` or `stagekit.badge_check(size, ok=True)` rather than
   raw `ImageDraw.text` for symbols (`✓`, `✗`, `➔`): many CJK bold faces lack
