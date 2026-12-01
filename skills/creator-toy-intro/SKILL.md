@@ -367,3 +367,22 @@ film and names the three biggest problems with their times
   审核报错` paired with a white-bordered blue ID mugshot + red `✗` and a
   windowed error dialog reads in half a second), and never float 2D anime
   sweat ovals in mid-air beside a 3D vinyl toy.
+- **Research wide, cut ruthlessly (one human story, never a resume dump)**: even
+  when asked to "grab all viral posts and articles", search broadly in step 2
+  but **pick only 2–3 core moments that form ONE human story thread** (e.g. one
+  self-deprecating truth → one real chat/pitfall moment → one signature visual
+  work). Stuffing 5–9 posts and 5+ metrics into 30 seconds turns a film into a
+  course-seller's spreadsheet (`resolveDirection` warns on post/metric dumps).
+- **Real creator visuals and 3D blocks, never synthetic "PPT / SaaS dashboard" cards**:
+  never write a recipe that draws multi-row dark UI info cards packed with 5–10
+  lines of bullets, icons and sub-boxes (`colors.py` and `check` flag
+  `denseSynthetic` cards). Express ideas with physical 3D blocks (`<= 6–8` chars
+  each), and prove facts with the creator's **actual screenshots** or **cropped
+  layers of their real artwork** filling the frame (`crowdedBeatFrames` warns
+  when 3+ cards, a bottom plaque and a 3D headline fight on one screen).
+- **Keep the stage clean and the toy's true silhouette**: never lay a giant
+  full-width wooden desk or platform slab (`>= 520 mm`) across custom beats—it
+  eats the bottom quarter of the frame and forces the camera far back, shrinking
+  the toy and artwork to half size (`oversizedStageSlabs`). And match the 2D
+  avatar's width-to-height proportions when sculpting (`toy_proportion_mismatch`
+  catches chubby ~1:1 animals/mascots stretched into tall narrow bowling pins).

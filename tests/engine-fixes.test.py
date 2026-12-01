@@ -2971,5 +2971,89 @@ class V0827EngineImprovementTests(unittest.TestCase):
             self.assertIn(str(stage_dir / "rubric/frames/01-key-beat.png"), staged_rubric)
 
 
+class V0828EngineImprovementTests(unittest.TestCase):
+    def test_synthetic_card_density_flags_multi_row_ppt_cards_and_exempts_sourced_and_artwork(self):
+        from PIL import Image, ImageDraw
+        import colors
+
+        # 1) Synthetic 7-band SaaS / bullet dashboard card -> flagged!
+        ppt = Image.new("RGB", (900, 640), (16, 24, 40))
+        d = ImageDraw.Draw(ppt)
+        d.rectangle((0, 0, 900, 56), fill=(32, 52, 88))
+        for k in range(6):
+            y0 = 92 + k * 82
+            d.rounded_rectangle((54, y0, 846, y0 + 44), radius=8, fill=(235, 240, 248))
+        got_ppt = colors.synthetic_card_density(ppt, is_sourced=False)
+        self.assertTrue(got_ppt["denseSynthetic"], got_ppt)
+        self.assertGreaterEqual(got_ppt["bands"], 6)
+
+        # 2) Same image when sourced from creator's own post/chat screenshot -> exempt!
+        self.assertFalse(colors.synthetic_card_density(ppt, is_sourced=True)["denseSynthetic"])
+
+        # 3) Clean 2-line poster card -> clean!
+        poster = Image.new("RGB", (900, 600), (20, 24, 34))
+        dp = ImageDraw.Draw(poster)
+        dp.rounded_rectangle((120, 180, 780, 250), radius=10, fill=(248, 226, 160))
+        dp.rounded_rectangle((180, 310, 720, 368), radius=10, fill=(232, 236, 242))
+        self.assertFalse(colors.synthetic_card_density(poster, is_sourced=False)["denseSynthetic"])
+
+    def test_toy_proportion_mismatch_catches_skinny_mascot_and_exempts_chubby_mascot_and_human_bust(self):
+        from PIL import Image, ImageDraw
+        import colors
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fdir = Path(tmp)
+            (fdir / "assets").mkdir()
+            (fdir / "research").mkdir()
+            # Draw a ~1:1 chubby white-and-black Totoro-like mascot silhouette in avatar.jpg
+            av = Image.new("RGB", (400, 400), (255, 255, 255))
+            da = ImageDraw.Draw(av)
+            da.ellipse((36, 48, 364, 388), outline=(16, 16, 20), width=10)
+            av.save(fdir / "assets/avatar.jpg", quality=92)
+            (fdir / "film.json").write_text(json.dumps({
+                "toy": "toy.json",
+                "toyFrom": ["assets/avatar.jpg"],
+                "profile": {"avatar": "assets/avatar.jpg"},
+            }))
+            (fdir / "research/facts.json").write_text(json.dumps({"toy": {"description": "圆润梨形大龙猫"}}))
+
+            # 1) Skinny bowling-pin 3D Totoro (56 mm wide x 114 mm tall -> w/h = 0.49 vs ~0.95) -> flagged!
+            (fdir / "toy.json").write_text(json.dumps({
+                "body": "animal", "height": 0.114,
+                "joints": {"body": {"p": [0, 0, 0]}, "ears": {"p": [0, 0.08, 0], "parent": "body"}},
+                "parts": [
+                    {"name": "torso", "group": "body", "shape": "ellipsoid", "pos": [0, 0.048, 0], "r": [0.028, 0.048, 0.028], "mat": "w"},
+                    {"name": "earL", "group": "ears", "shape": "ellipsoid", "pos": [0.012, 0.100, 0], "r": [0.006, 0.014, 0.005], "mat": "w"},
+                ],
+            }))
+            mis = colors.toy_proportion_mismatch(fdir)
+            self.assertIsNotNone(mis)
+            self.assertEqual(mis["kind"], "too_narrow")
+            self.assertLess(mis["toyAspect"], 0.55)
+
+            # 2) Plump chubby 3D Totoro (92 mm wide x 110 mm tall -> w/h = 0.84) -> passes cleanly!
+            (fdir / "toy.json").write_text(json.dumps({
+                "body": "animal", "height": 0.110,
+                "joints": {"body": {"p": [0, 0, 0]}, "ears": {"p": [0, 0.08, 0], "parent": "body"}},
+                "parts": [
+                    {"name": "torso", "group": "body", "shape": "ellipsoid", "pos": [0, 0.046, 0], "r": [0.046, 0.046, 0.044], "mat": "w"},
+                    {"name": "earL", "group": "ears", "shape": "ellipsoid", "pos": [0.016, 0.096, 0], "r": [0.007, 0.014, 0.005], "mat": "w"},
+                ],
+            }))
+            self.assertIsNone(colors.toy_proportion_mismatch(fdir))
+
+            # 3) Human `person` bust crop touching bottom of avatar -> exempt when standing legs make full-body rig taller!
+            (fdir / "research/facts.json").write_text(json.dumps({"toy": {"description": "戴眼镜的年轻程序员"}}))
+            (fdir / "toy.json").write_text(json.dumps({
+                "body": "person", "height": 0.130,
+                "joints": {"body": {"p": [0, 0, 0]}, "head": {"p": [0, 0.07, 0], "parent": "body"}},
+                "parts": [
+                    {"name": "torso", "group": "body", "shape": "roundBox", "pos": [0, 0.04, 0], "size": [0.052, 0.080, 0.040], "mat": "w"},
+                    {"name": "head", "group": "head", "shape": "ellipsoid", "pos": [0, 0.10, 0], "r": [0.028, 0.030, 0.028], "mat": "w"},
+                ],
+            }))
+            self.assertIsNone(colors.toy_proportion_mismatch(fdir))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -55,11 +55,13 @@ except Exception:  # no toy yet: their own colours stand for it
 against = colors.set_against(rows, toy_main)
 bad = colors.problems(fc) if fc else []
 mono_mismatch = (fc or {}).get("monochromeMismatch") or colors.monochrome_avatar_mismatch(FILM)
+prop_mismatch = (fc or {}).get("proportionMismatch") or colors.toy_proportion_mismatch(FILM)
 STAGE = colors.stage_for(FILM)[1]["sky"]  # the film's own stage: dark, or mid slate for a dark toy
 out = {"stage": STAGE, "pictures": [str(p.relative_to(FILM)) for _, p, _ in pics],
        "creator": [{**r, "contrast": round(colors.contrast(r["hex"], STAGE), 2)} for r in rows],
        "accents": [r["hex"] for r in accents], "against": against, "film": fc,
        "monochromeMismatch": mono_mismatch,
+       "proportionMismatch": prop_mismatch,
        "problems": [{"kind": k, **r} for k, r in bad]}
 (FILM / "build").mkdir(exist_ok=True)
 (FILM / "build/palette.json").write_text(json.dumps(out, indent=1, ensure_ascii=False))
@@ -147,7 +149,11 @@ for r in (fc or {}).get("cards", []):
         print(f"  ! picture card {r['name']} ({r['image']}): {r['contrast']:.1f}:1 on the stage with a dark edge ({r['borderContrast']:.1f}:1) — wrap in a bright window frame or lift midtones so it does not vanish")
     if r.get("glares"):
         print(f"  ! picture card {r['name']} ({r['image']}): {r['whiteShare'] * 100:.0f}% stark white at emission {r['emission']:.2f} — pass {{ antiglare: true }} to kit.picture() or stagekit.antiglare() so web text does not bloom out")
+    if r.get("denseSynthetic"):
+        print(f"  ! synthetic info card {r['name']} ({r['image']}): {r.get('textBands', 0)} horizontal rows on a flat card — replace Python-drawn multi-bullet dashboard cards with the creator's real screenshots/artwork crops or 3D blocks (<= 6–8 chars each)")
 if mono_mismatch:
     print(f"  ! monochrome reference {mono_mismatch['avatar']} is black-and-white, but {mono_mismatch['coloredShare'] * 100:.0f}% of the 3D toy was given colour (e.g. {mono_mismatch['part']} {mono_mismatch['hex']}) — keep a black-and-white character black-and-white (banner colours belong on the stage/props), or set \"colorizeToy\": true in film.json if the user asked for colour")
+if prop_mismatch:
+    print(f"  ! 3D toy silhouette width/height is {prop_mismatch['toyAspect']:.2f} ({prop_mismatch['widthMm']:.0f}×{prop_mismatch['heightMm']:.0f} mm) vs {prop_mismatch['avatarAspect']:.2f} in {prop_mismatch['avatar']} — match the 2D drawing's chubby/round belly proportions instead of stretching the toy tall and narrow")
 if fc and not bad and not mono_mismatch and not any(r.get("melts") or r.get("glares") for r in fc.get("cards", [])):
     print("  ✓ the toy, the lettering, the picture cards and the confetti all read on the stage")

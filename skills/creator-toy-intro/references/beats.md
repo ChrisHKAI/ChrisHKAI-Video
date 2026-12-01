@@ -201,7 +201,17 @@ demo, their site's media library).
   within three-quarter or side profile (`|yaw| <= 1.35 rad`, or turn `head` toward
   the camera; `backTurnedHero` warns on `>= 0.75 s` rear silhouettes) and keep
   custom-beat camera `dist` close enough that the toy holds ~30–45% of frame height
-  as drawn on paper.
+  as drawn on paper. Never draw synthetic multi-row "SaaS dashboard / PPT bullet"
+  cards in Python (`>= 6` horizontal UI/text bands on a flat card; `palette` and
+  `check` warn on `denseSynthetic`): use physical 3D blocks (`<= 6–8` chars per
+  block) for concepts, and use the creator's **real screenshots** or **actual
+  cropped layers of their artwork** (e.g. splitting a painting into 4 large
+  foreground/midground/background panels filling 80% of the frame, rather than
+  placing tiny abstract coloured rectangles on a table). Avoid laying wide
+  `>= 520 mm` tabletop planks across custom beats (`oversizedStageSlabs` warns
+  because giant desks force the camera back and shrink the toy and artwork) and
+  avoid stacking 3+ showcase cards + a bottom plaque + a top 3D headline on the
+  same frame (`crowdedBeatFrames`).
   When drawing custom 2D UI screens or toggle cards in Pillow, use
   `stagekit.draw_text()` or `stagekit.badge_check(size, ok=True)` rather than
   raw `ImageDraw.text` for symbols (`✓`, `✗`, `➔`): many CJK bold faces lack

@@ -67,3 +67,6 @@ for r in colors.toy_colours(FILM):
         print(f"! the toy's {r['key']} ({r['hex']}, {r['share'] * 100:.0f}% of it) melts into the {stage} stage "
               f"({r['contrast']:.2f}:1, {colors.MELT}:1 reads): lift the colour to {colors.lift(r['hex'], against=palette['sky'])} "
               "in toy.json (the same hue, just findable) and show the user the change here")
+prop_mismatch = colors.toy_proportion_mismatch(FILM)
+if prop_mismatch:
+    print(f"! 3D toy width/height is {prop_mismatch['toyAspect']:.2f} ({prop_mismatch['widthMm']:.0f}×{prop_mismatch['heightMm']:.0f} mm) vs {prop_mismatch['avatarAspect']:.2f} in {prop_mismatch['avatar']}: widen the belly/body silhouette so a chubby mascot never turns tall and skinny")

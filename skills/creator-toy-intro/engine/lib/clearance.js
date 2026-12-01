@@ -4404,6 +4404,203 @@ export function describeBackTurnedHero(items) {
 }
 
 /**
+ * Detect wide, flat tabletop / platform slabs (`box` / `roundBox`, >= 520 mm wide and >= 160 mm deep) spanning >= 55%
+ * of a custom beat's frame. Giant wooden desks or floor planks eat the bottom quarter of the picture and force the
+ * camera to pull back, shrinking the 110 mm toy and creator artwork to half size compared to the clean dark stage.
+ */
+export function oversizedStageSlabs(anim, { aspect = 16 / 9, minWidth = 0.52, minDepth = 0.16, maxHeight = 0.09, minScreenShare = 0.55, minSecs = 1.0, every = 4 } = {}) {
+  const objects = new Map(anim.objects.map((o) => [o.name, o]));
+  const fovs = anim.scalars?.fov;
+  if (!objects.has("camera") || !fovs?.length || !(anim.fps > 0)) return [];
+  const candidates = anim.objects.filter((o) => {
+    if (!/^beat\d+_/.test(o.name) || SKIP_NAME.test(o.name)) return false;
+    const gt = o.geo?.type, mt = o.mat?.type;
+    if ((gt !== "box" && gt !== "roundBox") || !Array.isArray(o.geo?.size)) return false;
+    if (mt === "paper" || mt === "glow" || mt === "flake" || mt === "bubble") return false;
+    return true;
+  });
+  if (!candidates.length) return [];
+
+  const sampleAt = trackReader(anim), SUB = anim.sub ?? 1;
+  const worldOf = (name, s, memo) => {
+    if (memo.has(name)) return memo.get(name);
+    const o = objects.get(name);
+    const local = sampleAt(name, s) ?? unpack(o.tr);
+    const w = o.parent && o.parent !== "root" ? compose(worldOf(o.parent, s, memo), local) : local;
+    memo.set(name, w);
+    return w;
+  };
+
+  const open = new Map(), out = [];
+  for (let f = 0; f < anim.frames; f += every) {
+    const s = f * SUB, t = f / anim.fps, memo = new Map();
+    const camW = worldOf("camera", s, memo);
+    const fovDeg = fovs[Math.min(s, fovs.length - 1)] ?? 30;
+    const tanY = Math.tan((fovDeg * Math.PI) / 360), tanX = tanY * aspect;
+    const seenNow = new Set();
+
+    for (const o of candidates) {
+      const w = worldOf(o.name, s, memo);
+      if (Math.min(...w.s.map(Math.abs)) < 0.05) continue;
+      if (Math.hypot(w.p[0] - camW.p[0], w.p[1] - camW.p[1], w.p[2] - camW.p[2]) > 8.0) continue;
+      const [sx, sy, sz] = o.geo.size.map((v, i) => Math.abs(v * w.s[i]));
+      const horizW = Math.max(sx, sz), horizD = Math.min(sx, sz);
+      if (horizW < minWidth || horizD < minDepth || sy > maxHeight || sy < 0.006 || sy / horizW > 0.14) continue;
+      const spec = boxSpec(o);
+      if (!spec) continue;
+      const obb = worldOBB(spec, w);
+      let nx0 = Infinity, nx1 = -Infinity, vis = 0;
+      for (const kx of [-1, 1]) for (const ky of [-1, 1]) for (const kz of [-1, 1]) {
+        const wp = [
+          obb.c[0] + kx * obb.h[0] * obb.axes[0][0] + ky * obb.h[1] * obb.axes[1][0] + kz * obb.h[2] * obb.axes[2][0],
+          obb.c[1] + kx * obb.h[0] * obb.axes[0][1] + ky * obb.h[1] * obb.axes[1][1] + kz * obb.h[2] * obb.axes[2][1],
+          obb.c[2] + kx * obb.h[0] * obb.axes[0][2] + ky * obb.h[1] * obb.axes[1][2] + kz * obb.h[2] * obb.axes[2][2],
+        ];
+        const lp = toLocal(camW, wp);
+        if (lp[2] >= -0.05) continue;
+        const nx = lp[0] / (-lp[2] * tanX);
+        if (nx < nx0) nx0 = nx;
+        if (nx > nx1) nx1 = nx;
+        vis++;
+      }
+      if (!vis) continue;
+      const share = (Math.min(1, nx1) - Math.max(-1, nx0)) / 2;
+      if (share < minScreenShare) continue;
+      seenNow.add(o.name);
+      const cur = open.get(o.name);
+      if (!cur) open.set(o.name, { name: o.name, from: t, to: t, peak: t, widthM: horizW, share });
+      else {
+        cur.to = t;
+        if (share > cur.share) Object.assign(cur, { share, widthM: Math.max(cur.widthM, horizW), peak: t });
+      }
+    }
+    for (const [nm, cur] of open) if (!seenNow.has(nm)) { out.push(cur); open.delete(nm); }
+  }
+  out.push(...open.values());
+  return out
+    .filter((m) => m.to - m.from >= minSecs - 1e-6)
+    .map((m) => ({ ...m, widthM: +m.widthM.toFixed(3), share: +m.share.toFixed(3) }))
+    .sort((a, b) => a.from - b.from || b.share - a.share);
+}
+
+export function describeOversizedStageSlabs(items) {
+  return items.map((m) => ({
+    kind: "warn",
+    ...m,
+    text: `${m.from.toFixed(1)}–${m.to.toFixed(1)} s: ${m.name} (${Math.round(m.widthM * 1000)} mm wide) spans ${Math.round(m.share * 100)}% of the frame — wide tabletop slabs eat the frame and force the camera back, shrinking the toy and artwork`,
+  }));
+}
+
+/**
+ * Detect custom beats that simultaneously crowd >= 3 upright showcase `uiBox` cards, a wide horizontal plaque, AND a
+ * 3D headline/readout onto one frame (>= 5 competing reading zones at once, turning the beat into a dense dashboard).
+ * Clean exploded-layer showcases without extra bottom plaques and pure photo-wall montages without dual banners pass.
+ */
+export function crowdedBeatFrames(anim, { aspect = 16 / 9, minCards = 3, minSecs = 1.2, every = 4 } = {}) {
+  const objects = new Map(anim.objects.map((o) => [o.name, o]));
+  const fovs = anim.scalars?.fov;
+  if (!objects.has("camera") || !fovs?.length || !(anim.fps > 0)) return [];
+
+  const byBeat = new Map();
+  for (const o of anim.objects) {
+    const m = o.name.match(/^(beat\d+)_/);
+    if (!m) continue;
+    const beat = m[1];
+    if (!byBeat.has(beat)) byBeat.set(beat, { cards: [], plaques: [], letters: [] });
+    const bucket = byBeat.get(beat);
+    if (o.geo?.type === "uiBox" && Array.isArray(o.geo.rect) && !isDecorScreen(o) && !/^beat\d+_(?:p_|back$|avatar$)/.test(o.name)) {
+      const [, , rw, rh] = o.geo.rect;
+      if (rw > 0 && rh > 0) {
+        if (rw / rh >= 3.0) bucket.plaques.push({ o, spec: boxSpec(o) });
+        else bucket.cards.push({ o, spec: boxSpec(o) });
+      }
+    } else if (o.letter && !o.mat?.outline && o.geo?.type === "curve") {
+      bucket.letters.push(o);
+    }
+  }
+  const activeBeats = [...byBeat.entries()].filter(([, b]) => b.cards.length >= minCards && b.plaques.length >= 1 && b.letters.length >= 1);
+  if (!activeBeats.length) return [];
+
+  const sampleAt = trackReader(anim), SUB = anim.sub ?? 1;
+  const worldOf = (name, s, memo) => {
+    if (memo.has(name)) return memo.get(name);
+    const o = objects.get(name);
+    const local = sampleAt(name, s) ?? unpack(o.tr);
+    const w = o.parent && o.parent !== "root" ? compose(worldOf(o.parent, s, memo), local) : local;
+    memo.set(name, w);
+    return w;
+  };
+
+  const open = new Map(), out = [];
+  for (let f = 0; f < anim.frames; f += every) {
+    const s = f * SUB, t = f / anim.fps, memo = new Map();
+    const camW = worldOf("camera", s, memo);
+    const fovDeg = fovs[Math.min(s, fovs.length - 1)] ?? 30;
+    const tanY = Math.tan((fovDeg * Math.PI) / 360), tanX = tanY * aspect;
+    const seenBeats = new Set();
+
+    const boxVisible = (o, spec, minW = 0.08) => {
+      if (!spec) return false;
+      const w = worldOf(o.name, s, memo);
+      if (Math.min(...w.s.map(Math.abs)) < 0.02) return false;
+      if (Math.hypot(w.p[0] - camW.p[0], w.p[1] - camW.p[1], w.p[2] - camW.p[2]) > 8.0) return false;
+      const obb = worldOBB(spec, w);
+      let nx0 = Infinity, nx1 = -Infinity, ny0 = Infinity, ny1 = -Infinity, n = 0;
+      for (const kx of [-1, 1]) for (const ky of [-1, 1]) for (const kz of [-1, 1]) {
+        const wp = [
+          obb.c[0] + kx * obb.h[0] * obb.axes[0][0] + ky * obb.h[1] * obb.axes[1][0] + kz * obb.h[2] * obb.axes[2][0],
+          obb.c[1] + kx * obb.h[0] * obb.axes[0][1] + ky * obb.h[1] * obb.axes[1][1] + kz * obb.h[2] * obb.axes[2][1],
+          obb.c[2] + kx * obb.h[0] * obb.axes[0][2] + ky * obb.h[1] * obb.axes[1][2] + kz * obb.h[2] * obb.axes[2][2],
+        ];
+        const lp = toLocal(camW, wp);
+        if (lp[2] >= -0.05) continue;
+        const nx = lp[0] / (-lp[2] * tanX), ny = lp[1] / (-lp[2] * tanY);
+        if (nx < nx0) nx0 = nx; if (nx > nx1) nx1 = nx;
+        if (ny < ny0) ny0 = ny; if (ny > ny1) ny1 = ny;
+        n++;
+      }
+      if (!n || nx1 <= -0.98 || nx0 >= 0.98 || ny1 <= -0.98 || ny0 >= 0.98) return false;
+      return (Math.min(1, nx1) - Math.max(-1, nx0)) / 2 >= minW;
+    };
+
+    for (const [beat, bucket] of activeBeats) {
+      let visCards = 0;
+      for (const { o, spec } of bucket.cards) if (boxVisible(o, spec, 0.08)) visCards++;
+      if (visCards < minCards) continue;
+      if (!bucket.plaques.some(({ o, spec }) => boxVisible(o, spec, 0.10))) continue;
+      const hasHeadline = bucket.letters.some((o) => {
+        const w = worldOf(o.name, s, memo);
+        if (Math.min(...w.s.map(Math.abs)) < 0.15) return false;
+        const lp = toLocal(camW, w.p);
+        if (lp[2] >= -0.05 || lp[2] < -8.0) return false;
+        const nx = lp[0] / (-lp[2] * tanX), ny = lp[1] / (-lp[2] * tanY);
+        return Math.abs(nx) < 0.96 && Math.abs(ny) < 0.96;
+      });
+      if (!hasHeadline) continue;
+
+      seenBeats.add(beat);
+      const cur = open.get(beat);
+      if (!cur) open.set(beat, { beat, from: t, to: t, peak: t, cards: visCards });
+      else {
+        cur.to = t;
+        if (visCards > cur.cards) Object.assign(cur, { cards: visCards, peak: t });
+      }
+    }
+    for (const [beat, cur] of open) if (!seenBeats.has(beat)) { out.push(cur); open.delete(beat); }
+  }
+  out.push(...open.values());
+  return out.filter((m) => m.to - m.from >= minSecs - 1e-6).sort((a, b) => a.from - b.from || b.cards - a.cards);
+}
+
+export function describeCrowdedBeatFrames(items) {
+  return items.map((m) => ({
+    kind: "warn",
+    ...m,
+    text: `${m.from.toFixed(1)}–${m.to.toFixed(1)} s: ${m.beat} crowds ${m.cards} showcase cards, a plaque, and a 3D headline onto one frame — feature 1–2 large visuals (or exploded layers of one artwork without extra plaques) so the viewer's eye knows where to look`,
+  }));
+}
+
+/**
  * Maximum outward Z arm-lift angle (radians) that keeps a toy's hands visible outside its head silhouette.
  * Slender-headed toys keep the full target angle (e.g. 2.5 rad); wide-headed chibi/sculpt toys clamp
  * toward an outward Victory-V (~1.6–1.8 rad) so short arms do not disappear behind the cheeks.

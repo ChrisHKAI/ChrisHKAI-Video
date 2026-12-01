@@ -33,13 +33,19 @@ Something in between (a mascot with stubby feet and no arms) gets exactly
 what it shows. When the picture leaves it open, show the user both and let
 them pick.
 
-**Monochrome and line-art drawings stay monochrome.** When the creator's avatar
+**Monochrome and line-art drawings stay monochrome, and chubby silhouettes stay chubby.**
+When the creator's avatar
 is a black-and-white hand-drawn comic, chibi or line-art figure, build the 3D
 vinyl toy in pure porcelain white and glossy ink black (`toyFrom:
 ["assets/avatar.jpg"]`): never borrow skin, hair or clothing colours from a
 colourful profile banner unless the user explicitly asks to colourise the toy
 (`film.json` `"colorizeToy": true`; `check` and `palette` warn otherwise). Keep
-the banner's colours for the stage world, props and torn-paper labels.
+the banner's colours for the stage world, props and torn-paper labels. Likewise,
+match the 2D character's width-to-height silhouette ratio: a round ~1:1 pear-shaped
+animal or mascot (such as a Totoro, cat or blob) must keep its wide belly (`w/h >= 0.70`)
+rather than stretching into a `0.55` tall bowling pin (`colors.toy_proportion_mismatch`,
+`toysheet.py` and `check.mjs` warn automatically when a non-human or full-body
+avatar's 3D silhouette is >35% too narrow).
 
 For comic ink lines on curved sculpted domes (hair strands across a white crown
 or top-knot bun, a folded headband's seam, visor contour strokes), project

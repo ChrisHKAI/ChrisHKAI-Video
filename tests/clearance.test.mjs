@@ -2874,3 +2874,57 @@ test("v0.8.27: camera duplicate-t & single-pose safety, antiGlareInk, backTurned
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("v0.8.28: oversizedStageSlabs and crowdedBeatFrames catch wide desk planks and 5-zone dashboard clutter while passing exploded artwork layers", async () => {
+  const {
+    oversizedStageSlabs,
+    describeOversizedStageSlabs,
+    crowdedBeatFrames,
+    describeCrowdedBeatFrames,
+  } = await import("../skills/creator-toy-intro/engine/lib/clearance.js");
+
+  const fps = 30, frames = 48;
+  const fovs = Array(frames).fill(30);
+  const ring = [[[0, 0], [0.03, 0], [0.03, 0.04], [0, 0.04]]];
+
+  // 1) Stuffed beat: 680 mm wide oak desk + 3 upright cards + 1 wide bottom plaque + 3D headline -> flags BOTH!
+  const animStuffed = {
+    fps, sub: 1, frames, samples: frames,
+    scalars: { fov: fovs },
+    objects: [
+      { name: "camera", parent: "root", camera: true, tr: [150, 0.24, 1.18, ...QID, 1, 1, 1] },
+      { name: "beat1_desk_slab", parent: "root", geo: { type: "roundBox", size: [0.68, 0.024, 0.26], radius: 0.004 }, mat: { type: "type", color: "#B87D46" }, tr: [150, 0.012, 0, ...QID, 1, 1, 1] },
+      { name: "beat1_c1_pic", parent: "root", geo: { type: "uiBox", rect: [-460, -340, 920, 680], thickness: 0.004 }, mat: { type: "ui", image: "assets/c1.png" }, tr: [149.74, 0.24, -0.05, ...UPRIGHT, 0.24, 0.24, 0.24] },
+      { name: "beat1_c2_pic", parent: "root", geo: { type: "uiBox", rect: [-460, -340, 920, 680], thickness: 0.004 }, mat: { type: "ui", image: "assets/c2.png" }, tr: [150.0, 0.24, -0.05, ...UPRIGHT, 0.24, 0.24, 0.24] },
+      { name: "beat1_c3_pic", parent: "root", geo: { type: "uiBox", rect: [-460, -340, 920, 680], thickness: 0.004 }, mat: { type: "ui", image: "assets/c3.png" }, tr: [150.26, 0.24, -0.05, ...UPRIGHT, 0.24, 0.24, 0.24] },
+      { name: "beat1_plq_pic", parent: "root", geo: { type: "uiBox", rect: [-280, -32, 560, 64], thickness: 0.004 }, mat: { type: "ui", image: "build/plq.png" }, tr: [150.0, 0.06, 0.08, ...UPRIGHT, 0.55, 0.55, 0.55] },
+      { name: "beat1_hdr_0", parent: "root", letter: "真", geo: { type: "curve", rings: ring, depth: 0.002 }, mat: { type: "type", color: "#ECECEC" }, tr: [150.0, 0.42, 0, ...QID, 1, 1, 1] },
+    ],
+    tracks: {},
+  };
+  const slabs = describeOversizedStageSlabs(oversizedStageSlabs(animStuffed));
+  assert.equal(slabs.length, 1);
+  assert.match(slabs[0].text, /beat1_desk_slab \(680 mm wide\)/);
+
+  const crowded = describeCrowdedBeatFrames(crowdedBeatFrames(animStuffed));
+  assert.equal(crowded.length, 1);
+  assert.match(crowded[0].text, /beat1 crowds 3 showcase cards, a plaque, and a 3D headline/);
+
+  // 2) Clean beat (like Gemini Neon's 4-layer Tang painting + compact 3D blocks, zero desk slab, zero bottom plaque) -> 0 warnings!
+  const animClean = {
+    fps, sub: 1, frames, samples: frames,
+    scalars: { fov: fovs },
+    objects: [
+      { name: "camera", parent: "root", camera: true, tr: [150, 0.22, 1.05, ...QID, 1, 1, 1] },
+      { name: "beat1_block1", parent: "root", geo: { type: "roundBox", size: [0.32, 0.075, 0.05], radius: 0.004 }, mat: { type: "type", color: "#1E3A5F" }, tr: [150.16, 0.04, 0, ...QID, 1, 1, 1] },
+      { name: "beat1_lay1_pic", parent: "root", geo: { type: "uiBox", rect: [-400, -400, 800, 800], thickness: 0.004 }, mat: { type: "ui", image: "assets/l1.png" }, tr: [149.76, 0.20, -0.02, ...UPRIGHT, 0.32, 0.32, 0.32] },
+      { name: "beat1_lay2_pic", parent: "root", geo: { type: "uiBox", rect: [-400, -300, 800, 600], thickness: 0.004 }, mat: { type: "ui", image: "assets/l2.png" }, tr: [149.92, 0.30, -0.10, ...UPRIGHT, 0.32, 0.32, 0.32] },
+      { name: "beat1_lay3_pic", parent: "root", geo: { type: "uiBox", rect: [-400, -400, 800, 800], thickness: 0.004 }, mat: { type: "ui", image: "assets/l3.png" }, tr: [150.08, 0.20, -0.04, ...UPRIGHT, 0.32, 0.32, 0.32] },
+      { name: "beat1_lay4_pic", parent: "root", geo: { type: "uiBox", rect: [-400, -400, 800, 800], thickness: 0.004 }, mat: { type: "ui", image: "assets/l4.png" }, tr: [150.28, 0.19, 0.0, ...UPRIGHT, 0.32, 0.32, 0.32] },
+      { name: "beat1_hdr_0", parent: "root", letter: "分", geo: { type: "curve", rings: ring, depth: 0.002 }, mat: { type: "type", color: "#ECECEC" }, tr: [150.0, 0.44, 0, ...QID, 1, 1, 1] },
+    ],
+    tracks: {},
+  };
+  assert.equal(oversizedStageSlabs(animClean).length, 0, "compact 320 mm stacked block is not a tabletop slab");
+  assert.equal(crowdedBeatFrames(animClean).length, 0, "exploded 4-layer artwork without extra bottom plaque stays clean");
+});

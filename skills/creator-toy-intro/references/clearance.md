@@ -154,6 +154,8 @@ When fixing a prop or card clash:
   become unreadable thumbnails (`tinyShowcaseCards`), warns when a picture card covers `>= 45%` of a background sky
   motif such as a crescent moon or sun (`cardCoversBackdropProp`), warns when the toy stands with its back turned
   `> 125°` away from the camera for `>= 0.75 s` on a custom-beat or CTA stage without looking back over its shoulder
-  (`backTurnedHero`), and warns when celebration sparks
+  (`backTurnedHero`), warns when a wide `>= 520 mm` tabletop/platform slab spans `>= 55%` of the frame and forces the
+  camera far back (`oversizedStageSlabs`), warns when a custom beat simultaneously crowds `3+` upright showcase cards,
+  a horizontal plaque, and a 3D headline onto one frame (`crowdedBeatFrames`), and warns when celebration sparks
   streak in front of the settled toy's eyes. `check.mjs` also warns when a final `story` end-card segment starts
   earlier than `story.events.cut` after a custom beat (which would flash the unused X-page stage before the cut).

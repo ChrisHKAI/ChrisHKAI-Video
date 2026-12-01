@@ -887,3 +887,38 @@ test("resolveDirection warns on mixed 万/w+ counter units and unglossed niche a
   const cleanWarnings = resolveDirection(f).warnings.join("\n");
   assert.doesNotMatch(cleanWarnings, /mixes Chinese counter units|niche acronym/);
 });
+
+test("resolveDirection warns on resume-dump post/metric stuffing and multi-metric retold lines, and clears focused 2–3 post stories", () => {
+  const f = facts();
+  for (let k = 3; k <= 7; k++) {
+    f.posts.push({ id: `p${k}`, url: `https://example.org/p${k}`, title: `Post ${k}`, numbers: { views: metric(`${k}万`) } });
+  }
+  f.story[0].posts = ["p1", "p2", "p3", "p4"];
+  f.story[0].numbers = [metric("70.1万"), metric("51.9万"), metric("15.9万")];
+  f.story[1].posts = ["p5", "p6", "p7"];
+  f.story[1].numbers = [metric("46.8万"), metric("1.46万")];
+  f.directions[0].retold = "就是那个头顶小龙猫的非程序员，告别假忙用 Codex 跑出 51.9万 分层动画和 70.1万 三平台爆款的人";
+  f.directions[0].frames = [
+    { part: "after", words: ["四号矩阵自动跑", "公域引流私域", "实收 1.46万 元", "7篇实战长文"] },
+    { part: "ending", words: ["季白羽", "@newbeeyu", "真实工作流与踩坑复盘", "关注 @newbeeyu"] },
+  ];
+  const dumped = resolveDirection(f).warnings.join("\n");
+  assert.match(dumped, /packs 7 distinct posts into one short film \(s1 alone packs 4 posts\)/);
+  assert.match(dumped, /attaches 5 separate metrics across its beats/);
+  assert.match(dumped, /retold line reads like a multi-fact resume/);
+  assert.match(dumped, /frame 1 crowds 4 text lines/);
+  assert.doesNotMatch(dumped, /frame 2 crowds/, "4-strip ending frame is exempt");
+
+  // Focused 2-post arc with 1 proof metric and crisp retold sentence -> zero focus warnings!
+  f.story[0].posts = ["p1"];
+  f.story[0].numbers = [];
+  f.story[1].posts = ["p2"];
+  f.story[1].numbers = [metric("51.9万")];
+  f.directions[0].retold = "就是那个告别瞎忙自嘲、把一幅唐朝画拆成活纸片动画的季白羽";
+  f.directions[0].frames = [
+    { part: "turn", words: ["分层动画 · 51.9万阅读"] },
+    { part: "ending", words: ["季白羽", "@newbeeyu", "真实工作流与踩坑复盘", "关注 @newbeeyu"] },
+  ];
+  const focused = resolveDirection(f).warnings.join("\n");
+  assert.doesNotMatch(focused, /packs .* distinct posts|attaches .* separate metrics|multi-fact resume|crowds .* text lines/);
+});

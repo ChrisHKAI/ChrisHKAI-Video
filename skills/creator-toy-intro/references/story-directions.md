@@ -59,9 +59,16 @@ available. Never invent a before/after result to make a visual stronger.
 
 Keep the useful low-engagement demonstration ahead of an unrelated viral post.
 Weigh the most human moment first: their family, why they started, something
-they made for one person. It is a candidate for the heart of the film whatever
+they made for one person, a self-deprecating confession, or a funny real client
+chat/pitfall screenshot. It is a candidate for the heart of the film whatever
 its views: engagement says what people came for, not what a stranger will feel.
-Avoid three facts that all prove popularity. Select complementary facts; their
+Avoid three facts that all prove popularity. **Even when the user asks to search
+all viral posts and articles, gather them in research—never cram 5–9 posts or 5+
+numbers into one 30 s direction** (`resolveDirection` warns when a direction
+packs >= 5 distinct posts, >= 4 posts into one beat, >= 5 metrics, or a
+resume-length multi-metric `retold` line). Pick at most **2–3 core posts/moments**
+that form one human arc, and record the dropped high-view posts in `selectionNotes`.
+Select complementary facts; their
 story order follows their relationship, not this comparison. User priorities
 may change the relevance judgement but cannot supply missing evidence.
 

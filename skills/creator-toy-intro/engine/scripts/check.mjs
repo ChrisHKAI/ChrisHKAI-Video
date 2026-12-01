@@ -15,7 +15,7 @@ import { film, FILM, fromFilm, fromSkill, TEMPLATE, fromTemplate, importTemplate
 import { findPython, toolEnv } from "../lib/tools.js";
 import { numberProvenanceIssues, resolveDirection } from "../lib/research.js";
 import { storyTestIssues } from "../lib/story-test.js";
-import { clearance, describe, solidClashes, describeClashes, labelOverlaps, describeLabelOverlaps, lineOverlaps, describeLineOverlaps, edgeCrops, describeEdgeCrops, sunkLetters, fastReveal, floatingSmallLetters, describeFloatingLetters, offStageHero, describeOffStageHero, offStageObjects, describeOffStageObjects, oversizedUiBoxes, describeOversizedUiBoxes, movieWraps, describeMovieWraps, cardScreenOverlaps, describeCardScreenOverlaps, heroFaceOcclusions, describeHeroFaceOcclusions, confettiOverText, describeConfettiOverText, lineBackdropClashes, describeLineBackdropClashes, propCoversToyBody, describePropCoversToyBody, heroStreaksOverText, describeHeroStreaksOverText, edgeOnCards, describeEdgeOnCards, pedestalSideClashes, describePedestalSideClashes, cardBezelMismatches, describeCardBezelMismatches, frameSlicesCard, describeFrameSlicesCard, sparksOverHeroFace, describeSparksOverHeroFace, plaqueInControlsZone, describePlaqueInControlsZone, preCutHeroGap, describePreCutHeroGap, propBlocksCard, describePropBlocksCard, floatingCtaBase, describeFloatingCtaBase, ctaPropBlocksLabels, describeCtaPropBlocksLabels, emptyCutFrames, describeEmptyCutFrames, coplanarCards, describeCoplanarCards, buriedCompoundCores, describeBuriedCompoundCores, lingeringPainHeadlines, describeLingeringPainHeadlines, flashCards, describeFlashCards, tinyShowcaseCards, describeTinyShowcaseCards, cardCoversBackdropProp, describeCardCoversBackdropProp, heroSelfClashes, describeHeroSelfClashes, backTurnedHero, describeBackTurnedHero } from "../lib/clearance.js";
+import { clearance, describe, solidClashes, describeClashes, labelOverlaps, describeLabelOverlaps, lineOverlaps, describeLineOverlaps, edgeCrops, describeEdgeCrops, sunkLetters, fastReveal, floatingSmallLetters, describeFloatingLetters, offStageHero, describeOffStageHero, offStageObjects, describeOffStageObjects, oversizedUiBoxes, describeOversizedUiBoxes, movieWraps, describeMovieWraps, cardScreenOverlaps, describeCardScreenOverlaps, heroFaceOcclusions, describeHeroFaceOcclusions, confettiOverText, describeConfettiOverText, lineBackdropClashes, describeLineBackdropClashes, propCoversToyBody, describePropCoversToyBody, heroStreaksOverText, describeHeroStreaksOverText, edgeOnCards, describeEdgeOnCards, pedestalSideClashes, describePedestalSideClashes, cardBezelMismatches, describeCardBezelMismatches, frameSlicesCard, describeFrameSlicesCard, sparksOverHeroFace, describeSparksOverHeroFace, plaqueInControlsZone, describePlaqueInControlsZone, preCutHeroGap, describePreCutHeroGap, propBlocksCard, describePropBlocksCard, floatingCtaBase, describeFloatingCtaBase, ctaPropBlocksLabels, describeCtaPropBlocksLabels, emptyCutFrames, describeEmptyCutFrames, coplanarCards, describeCoplanarCards, buriedCompoundCores, describeBuriedCompoundCores, lingeringPainHeadlines, describeLingeringPainHeadlines, flashCards, describeFlashCards, tinyShowcaseCards, describeTinyShowcaseCards, cardCoversBackdropProp, describeCardCoversBackdropProp, heroSelfClashes, describeHeroSelfClashes, backTurnedHero, describeBackTurnedHero, oversizedStageSlabs, describeOversizedStageSlabs, crowdedBeatFrames, describeCrowdedBeatFrames } from "../lib/clearance.js";
 
 const canonical = (v) => Array.isArray(v) ? v.map(canonical) : (v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, canonical(v[k])])) : v);
 const filmSceneHash = (f) => { const { step: _step, ...rest } = f ?? {}; return createHash("sha256").update(JSON.stringify(canonical(rest))).digest("hex"); };
@@ -85,6 +85,24 @@ if (!toy) {
     }
     if (mono) {
       say("warn", `monochrome avatar ${mono.avatar} is black-and-white, but ${Math.round(mono.coloredShare * 100)}% of the 3D toy was given colour (e.g. ${mono.part} ${mono.hex})`, "keep a black-and-white character black-and-white (banner colours belong on the stage and props, not toyFrom), or set \"colorizeToy\": true in film.json if the user asked for colour");
+    }
+  }
+  if (film.allowProportionMismatch !== true) {
+    const palFile = fromFilm("build/palette.json");
+    const toyPath = fromFilm(film.toy);
+    let propMis = null;
+    const palJson = existsSync(palFile) && statSync(palFile).mtimeMs >= statSync(toyPath).mtimeMs ? json("build/palette.json") : null;
+    if (palJson && "proportionMismatch" in palJson) {
+      propMis = palJson.proportionMismatch;
+    } else {
+      const py = findPython();
+      if (py) {
+        const pr = spawnSync(py, ["-c", "import json, sys; sys.path.insert(0, sys.argv[1]); import colors; print(json.dumps(colors.toy_proportion_mismatch(sys.argv[2])))", fromSkill("engine/lib"), FILM], { encoding: "utf8", env: toolEnv({ FILM, SKILL: fromSkill() }) });
+        if (pr.status === 0) { try { propMis = JSON.parse((pr.stdout ?? "").trim()); } catch { propMis = null; } }
+      }
+    }
+    if (propMis) {
+      say("warn", `3D toy width/height ratio is ${propMis.toyAspect} (${propMis.widthMm}×${propMis.heightMm} mm) vs ${propMis.avatarAspect} in ${propMis.avatar}`, "match the 2D avatar's chubby/wide belly proportions instead of stretching a round mascot tall and narrow (or set \"allowProportionMismatch\": true if intentional)");
     }
   }
 }
@@ -380,6 +398,10 @@ if (past("toy") && toy && film.profile) {
     for (const m of coveredSky) say("warn", `picture card covers sky motif: ${m.text}`, "nudge the moon/sun higher or to an open corner, or lower the showcase card so the stage motif stays recognizable");
     const backTurned = describeBackTurnedHero(backTurnedHero(motion));
     for (const m of backTurned) say("warn", `toy turns its back to camera: ${m.text}`, "keep settled yaw within three-quarter or side profile (|yaw| <= 1.35 rad, or turn head toward camera) so the face stays readable");
+    const stageSlabs = describeOversizedStageSlabs(oversizedStageSlabs(motion, { aspect: fw / fh }));
+    for (const m of stageSlabs) say("warn", `oversized tabletop slab shrinks framing: ${m.text}`, "drop full-width desk planks and stage directly on the dark studio floor (or a compact <= 350 mm plinth) so the camera stays close to the toy and artwork");
+    const crowdedBeats = describeCrowdedBeatFrames(crowdedBeatFrames(motion, { aspect: fw / fh }));
+    for (const m of crowdedBeats) say("warn", `dashboard clutter on one frame: ${m.text}`, "cut the extra bottom plaque or split multi-card dashboards into 1–2 large hero screenshots/artwork crops per beat");
     const unkeyed = Object.entries(motion.tracks ?? {}).filter(([, ks]) => Array.isArray(ks) && ks.length === 0).map(([nm]) => nm);
     if (unkeyed.length) {
       const sampleNames = unkeyed.slice(0, 3).join(", ") + (unkeyed.length > 3 ? ` (+${unkeyed.length - 3} more)` : "");
@@ -392,6 +414,7 @@ if (past("toy") && toy && film.profile) {
         if (c.glares) say("warn", `white picture card glares under bloom: ${c.name} (${c.image}, ${Math.round((c.whiteShare ?? 0) * 100)}% stark white)`, "pass { antiglare: true } to kit.picture() or tone down white web screenshots with stagekit.antiglare() so body copy stays crisp (references/beats.md)");
         if (c.doubleBorder) say("warn", `plaque card has redundant inner 2D border inside 3D bezel: ${c.name} (${c.image})`, "use stagekit.plaque() (zero inner 2D rectangle) so kit.framedPicture() supplies one clean 3D border without box-in-a-box clutter");
         if (c.cramped) say("warn", `plaque text touches or crowds side border: ${c.name} (${c.image})`, "build segmented metric plaques with stagekit.plaque() so canvas width auto-expands with generous left/right padding");
+        if (c.denseSynthetic) say("warn", `synthetic multi-row info card looks like a slide deck: ${c.name} (${c.image}, ${c.textBands} horizontal rows)`, "replace Python-drawn multi-bullet dashboard cards with the creator's real screenshots/artwork crops or 3D blocks (<= 6–8 chars each)");
       }
     }
   } else if (past("toy") && film.profile) say("warn", "the motion is older than film.json or toy.json: whether the toy goes through anything is not checked", "run.mjs anim");

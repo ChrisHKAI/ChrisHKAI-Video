@@ -42,6 +42,38 @@ function copyClarityWarnings(direction, picks, storyItems = []) {
   return out;
 }
 
+function storyFocusWarnings(direction, storyItems = []) {
+  const out = [];
+  const selected = (direction.beats ?? []).map((b) => storyItems.find((s) => s?.id === b?.story)).filter(Boolean);
+  const allPosts = new Set(selected.flatMap((s) => Array.isArray(s.posts) ? s.posts.filter(Boolean) : []));
+  const crowdedBeat = selected.find((s) => Array.isArray(s.posts) && s.posts.filter(Boolean).length >= 4);
+  if (allPosts.size >= 5 || crowdedBeat) {
+    const detail = crowdedBeat ? ` (${crowdedBeat.id} alone packs ${crowdedBeat.posts.filter(Boolean).length} posts)` : "";
+    out.push(`direction "${direction.id}" packs ${allPosts.size} distinct posts into one short film${detail}: research gathers everything, but the film must plant ONE story thread (at most 2–3 core posts/moments); cut the rest instead of turning the film into a resume`);
+  }
+  const totalMetrics = selected.reduce((n, s) => n + (Array.isArray(s.numbers) ? s.numbers.length : 0), 0);
+  if (totalMetrics >= 5) {
+    out.push(`direction "${direction.id}" attaches ${totalMetrics} separate metrics across its beats: keep 1–2 proof numbers that serve the turn and drop the spreadsheet`);
+  }
+  if (typeof direction.retold === "string" && direction.retold.trim()) {
+    const retold = direction.retold.trim();
+    const retoldCjk = (retold.match(/[\u4e00-\u9fff]/g) ?? []).length;
+    const retoldMetrics = retold.match(/\d+(?:\.\d+)?\s*(?:[万萬亿億]|[kKmM]\b|%)/g) ?? [];
+    if (retoldCjk > 52 || retoldMetrics.length >= 2) {
+      out.push(`direction "${direction.id}" retold line reads like a multi-fact resume (${retoldCjk || retold.length} chars, ${retoldMetrics.length} metrics) rather than one sentence a friend says ("就是那个……的人"): name the person and ONE human contrast, with at most one number`);
+    }
+  }
+  for (const [idx, fr] of (direction.frames ?? []).entries()) {
+    if (fr?.part === "ending") continue;
+    const words = (fr?.words ?? []).filter((w) => typeof w === "string" && w.trim());
+    const cjkLen = (words.join("").match(/[\u4e00-\u9fff]/g) ?? []).length;
+    if (words.length >= 4 || cjkLen > 28) {
+      out.push(`direction "${direction.id}" frame ${idx + 1} crowds ${words.length} text lines (${cjkLen} Chinese chars) onto one shot: let the picture act out the beat and cap on-screen copy at 1–2 short lines`);
+    }
+  }
+  return out;
+}
+
 export function resolveDirection(facts) {
   const picks = facts.picks ?? {};
   if (!picks.direction) return { direction: null, story: picks.story ?? [], warnings: [] };
@@ -68,6 +100,7 @@ export function resolveDirection(facts) {
   if (!(direction.frames ?? []).length) warnings.push(`direction "${direction.id}" has no frames ("frames": the storyboard on paper, references/frames.md): its image has not been seen yet`);
   if (!direction.heart?.who?.trim()) warnings.push(`direction "${direction.id}" has no person at its heart (heart: who, why, for whom, the moment): as it stands it is numbers and devices (references/story-directions.md)`);
   warnings.push(...copyClarityWarnings(direction, picks, facts.story ?? []));
+  warnings.push(...storyFocusWarnings(direction, facts.story ?? []));
   if (!Array.isArray(direction.beats) || direction.beats.length < 1 || direction.beats.length > 4) throw new Error(`direction "${direction.id}" needs 1–4 story beats`);
   const ids = direction.beats.map((b, i) => {
     if (!(facts.story ?? []).some((s) => s.id === b.story)) throw new Error(`direction "${direction.id}" names missing story "${b.story}"`);

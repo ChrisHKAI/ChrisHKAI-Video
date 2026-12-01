@@ -183,6 +183,7 @@ def film_colours(film):
     if not stage_for(film)[1].get("light"):
         from PIL import Image
         seen_cards = set()
+        sourced_imgs = sourced_card_images(film, F)
         obj_names = {x["name"] for x in anim["objects"]}
         frame_colors = {
             x["name"]: (x.get("mat") or {}).get("color")
@@ -201,10 +202,13 @@ def film_colours(film):
             seen_cards.add((name, img_rel))
             try:
                 im_full = Image.open(film / img_rel).convert("RGBA")
+                norm_rel = img_rel.replace("\\", "/").lstrip("./")
+                is_profile_card = bool(re.search(r"(?:^|_)(?:profile|page|ui)(?:_|$)", name, re.I) or "profile" in norm_rel.lower())
+                dense_info = synthetic_card_density(im_full, is_sourced=(norm_rel in sourced_imgs or is_profile_card or bool(o.get("decor"))))
                 frame_name = (name[:-4] + "_frame") if name.endswith("_pic") else (name + "_frame")
                 has_frame = frame_name in obj_names
                 frame_hex = frame_colors.get(frame_name)
-                p_issues = plaque_border_issues(im_full, has_frame=has_frame) if img_rel.replace("\\", "/").lstrip("./").startswith("build/") else {"cramped": False, "doubleBorder": False}
+                p_issues = plaque_border_issues(im_full, has_frame=has_frame) if norm_rel.startswith("build/") else {"cramped": False, "doubleBorder": False}
                 im = im_full.copy()
                 im.thumbnail((160, 160))
                 a = np.asarray(im, dtype=float) / 255
@@ -231,11 +235,14 @@ def film_colours(film):
                                   "melts": bool(c_mean < MELT and c_border < 2.2),
                                   "glares": bool(white_share >= 0.55 and em_strength >= 0.92),
                                   "cramped": p_issues["cramped"],
-                                  "doubleBorder": p_issues["doubleBorder"]})
+                                  "doubleBorder": p_issues["doubleBorder"],
+                                  "denseSynthetic": dense_info["denseSynthetic"],
+                                  "textBands": dense_info["bands"]})
             except Exception:
                 continue
     mono_mismatch = monochrome_avatar_mismatch(film)
-    return {"stage": STAGE, "toy": toy_rows, "text": text_rows, "confetti": conf_rows, "cards": card_rows, "monochromeMismatch": mono_mismatch}
+    prop_mismatch = toy_proportion_mismatch(film)
+    return {"stage": STAGE, "toy": toy_rows, "text": text_rows, "confetti": conf_rows, "cards": card_rows, "monochromeMismatch": mono_mismatch, "proportionMismatch": prop_mismatch}
 
 
 def monochrome_avatar_mismatch(film):
@@ -352,6 +359,144 @@ def monochrome_avatar_mismatch(film):
     }
 
 
+def toy_proportion_mismatch(film):
+    """Compare the 2D avatar silhouette width-to-height ratio against the built 3D toy's front width-to-height ratio.
+    Catches chubby 1:1 mascot/animal drawings (e.g. a pear-shaped Totoro, w/h ~ 0.95) sculpted as a tall skinny 0.55
+    bowling pin, while exempting human bust crops (`person` headshots naturally gain height when legs are added)."""
+    film = Path(film)
+    try:
+        F = json.loads((film / "film.json").read_text())
+    except Exception:
+        return None
+    if F.get("allowProportionMismatch") is True:
+        return None
+    toy_path = film / F.get("toy", "toy.json")
+    if not toy_path.is_file():
+        return None
+    try:
+        toy = json.loads(toy_path.read_text())
+    except Exception:
+        return None
+    parts = toy.get("parts") or []
+    if not parts:
+        return None
+
+    toy_from = [p for p in (F.get("toyFrom") or []) if isinstance(p, str) and (film / p).is_file()]
+    av_rel = (F.get("profile") or {}).get("avatar")
+    ref_rel = av_rel if (isinstance(av_rel, str) and (film / av_rel).is_file() and (not toy_from or av_rel in toy_from)) else (toy_from[0] if toy_from else None)
+    if not ref_rel:
+        return None
+
+    try:
+        from PIL import Image
+        im = Image.open(film / ref_rel).convert("RGBA")
+        im.thumbnail((320, 320))
+        arr = np.asarray(im, dtype=float) / 255.0
+        h_px, w_px = arr.shape[:2]
+        yy, xx = np.mgrid[0:h_px, 0:w_px]
+        rad = min(w_px, h_px) * 0.46
+        inside = ((xx - w_px * 0.5) ** 2 + (yy - h_px * 0.5) ** 2) <= rad ** 2
+        if float(arr[..., 3].min()) < 0.2:
+            fg = inside & (arr[..., 3] > 0.35)
+        else:
+            upper_ring = (
+                (((xx - w_px * 0.5) ** 2 + (yy - h_px * 0.5) ** 2) >= (min(w_px, h_px) * 0.42) ** 2)
+                & inside
+                & (yy < h_px * 0.68)
+            )
+            bg = np.median(arr[..., :3][upper_ring], axis=0) if upper_ring.any() else np.median(arr[..., :3], axis=0)
+            fg = inside & (np.linalg.norm(arr[..., :3] - bg, axis=-1) > 0.15)
+        if int(fg.sum()) < 40:
+            return None
+        ys, xs = np.where(fg)
+        bw = float(xs.max() - xs.min() + 1)
+        bh = float(ys.max() - ys.min() + 1)
+        if bh < h_px * 0.25 or bw < w_px * 0.15:
+            return None
+        av_wh = bw / bh
+        bottom_touch = float(ys.max()) / float(h_px)
+    except Exception:
+        return None
+
+    body_kind = str(toy.get("body") or "").lower()
+    part_names = [str(p.get("name") or "") for p in parts] + list((toy.get("joints") or {}).keys())
+    has_creature_parts = any(
+        re.search(r"(?:^|_)(?:ear|ears|tail|whisker|snout|muzzle|beak|paw|horn|antler|shell|wing)(?:[LR]|\d|_|$)", nm, re.I)
+        for nm in part_names
+    )
+    desc_plump = False
+    facts_path = film / "research/facts.json"
+    if facts_path.is_file():
+        try:
+            tdesc = str(((json.loads(facts_path.read_text()).get("toy") or {}).get("description")) or "")
+            if re.search(r"圆润|梨形|圆肚|矮胖|龙猫|猫咪|小猫|小熊|企鹅|团子|吉祥物|chubby|plump|pear|totoro", tdesc, re.I):
+                desc_plump = True
+        except Exception:
+            pass
+    is_nonhuman = body_kind in ("animal", "object") or has_creature_parts or desc_plump
+    # Human bust crops (`bottom_touch >= 0.90`) naturally gain height when standing legs are added below the crop
+    if bottom_touch >= 0.90 and not is_nonhuman:
+        return None
+
+    lo = np.array([1e9, 1e9, 1e9], dtype=float)
+    hi = np.array([-1e9, -1e9, -1e9], dtype=float)
+    matched = 0
+    for p in parts:
+        if p.get("apart"):
+            continue
+        pos = np.asarray((p.get("pos") or [0.0, 0.0, 0.0])[:3], dtype=float)
+        sh = p.get("shape")
+        if sh == "mesh" and isinstance(p.get("file"), str) and (film / p["file"]).is_file():
+            try:
+                v = np.load(film / p["file"])["verts"]
+                if len(v):
+                    lo = np.minimum(lo, v.min(axis=0) + pos)
+                    hi = np.maximum(hi, v.max(axis=0) + pos)
+                    matched += 1
+            except Exception:
+                continue
+        elif isinstance(p.get("size"), list) and len(p["size"]) >= 3:
+            half = np.asarray(p["size"][:3], dtype=float) * 0.5
+            lo = np.minimum(lo, pos - half)
+            hi = np.maximum(hi, pos + half)
+            matched += 1
+        elif p.get("r") is not None:
+            rv = p["r"]
+            half = np.asarray((rv if isinstance(rv, list) else [rv, rv, rv])[:3], dtype=float)
+            lo = np.minimum(lo, pos - half)
+            hi = np.maximum(hi, pos + half)
+            matched += 1
+        elif isinstance(p.get("pts"), list) and p["pts"]:
+            pts_arr = np.asarray(p["pts"], dtype=float)
+            rm = float(max(p.get("radii") or [0.002]))
+            lo = np.minimum(lo, pts_arr.min(axis=0) + pos - rm)
+            hi = np.maximum(hi, pts_arr.max(axis=0) + pos + rm)
+            matched += 1
+    if not matched or (hi[1] - lo[1]) <= 1e-4:
+        return None
+    span = hi - lo
+    toy_wh = float(span[0] / span[1])
+    if av_wh >= 0.75 and toy_wh < 0.65 * av_wh:
+        return {
+            "kind": "too_narrow",
+            "avatar": ref_rel,
+            "avatarAspect": round(av_wh, 2),
+            "toyAspect": round(toy_wh, 2),
+            "widthMm": round(float(span[0] * 1000.0), 1),
+            "heightMm": round(float(span[1] * 1000.0), 1),
+        }
+    if bottom_touch < 0.90 and av_wh <= 0.65 and toy_wh > 1.55 * av_wh:
+        return {
+            "kind": "too_wide",
+            "avatar": ref_rel,
+            "avatarAspect": round(av_wh, 2),
+            "toyAspect": round(toy_wh, 2),
+            "widthMm": round(float(span[0] * 1000.0), 1),
+            "heightMm": round(float(span[1] * 1000.0), 1),
+        }
+    return None
+
+
 def plaque_border_issues(im, has_frame=False):
     """Inspect a wide generated 2D plaque texture (`w >= 3 * h`) for two common hand-drawn PIL layout defects:
     - `doubleBorder`: a 4-sided high-contrast 2D border rectangle drawn inside a plaque already wrapped in a 3D bezel;
@@ -401,6 +546,91 @@ def plaque_border_issues(im, has_frame=False):
     else:
         cramped = bool(col_ink[:margin_px].any() or col_ink[-margin_px:].any())
     return {"cramped": cramped, "doubleBorder": double_border}
+
+
+def sourced_card_images(film, film_json=None):
+    """Relative asset paths backed directly by the creator's own page, posts, grid, or research screenshots."""
+    film = Path(film)
+    F = film_json
+    if F is None:
+        try:
+            F = json.loads((film / "film.json").read_text())
+        except Exception:
+            F = {}
+    out = {"assets/ui.png", "assets/retro.png", "assets/avatar.png", "assets/avatar.jpg", "assets/cover-wall.png", "assets/cover-full.png"}
+    def _add(p):
+        if isinstance(p, str) and p.strip():
+            out.add(p.replace("\\", "/").lstrip("./"))
+    prof = F.get("profile") or {}
+    _add(prof.get("avatar"))
+    _add(prof.get("banner"))
+    for k in ("pinned", "retro"):
+        _add(((F.get("posts") or {}).get(k) or {}).get("cover"))
+    for g in F.get("grid") or []:
+        if isinstance(g, dict):
+            _add(g.get("cover"))
+    for hl in prof.get("highlights") or []:
+        if isinstance(hl, dict):
+            _add(hl.get("image"))
+    facts_path = film / "research/facts.json"
+    if facts_path.is_file():
+        try:
+            facts = json.loads(facts_path.read_text())
+            _add((facts.get("profile") or {}).get("shot"))
+            for p in facts.get("posts") or []:
+                if isinstance(p, dict):
+                    _add(p.get("cover"))
+                    _add(p.get("shot"))
+            for s in facts.get("story") or []:
+                if isinstance(s, dict):
+                    for m in s.get("material") or []:
+                        _add(m)
+        except Exception:
+            pass
+    return out
+
+
+def synthetic_card_density(im, is_sourced=False):
+    """Detect non-sourced recipe-drawn 'PPT / SaaS dashboard' cards that pack 6+ horizontal bands of UI chrome and
+    micro-text onto a flat digital background (unlike real creator screenshots, artwork crops, or 1–2 line plaques)."""
+    w, h = im.size
+    if is_sourced or w < 240 or h < 180 or w >= 2.8 * h:
+        return {"denseSynthetic": False, "bands": 0}
+    arr = np.asarray(im.convert("RGBA"), dtype=np.float32) / 255.0
+    if float((arr[..., 3] > 0.5).mean()) < 0.75:
+        return {"denseSynthetic": False, "bands": 0}
+    rgb_arr = arr[..., :3]
+    q = (rgb_arr * 15.0).astype(np.int32)
+    codes = q[..., 0] * 256 + q[..., 1] * 16 + q[..., 2]
+    vals, counts = np.unique(codes, return_counts=True)
+    bg_idx = int(np.argmax(counts))
+    bg_share = float(counts[bg_idx]) / float(codes.size)
+    if bg_share < 0.24:
+        return {"denseSynthetic": False, "bands": 0}
+    bg_rgb = np.median(rgb_arr[codes == vals[bg_idx]], axis=0)
+    fg = np.linalg.norm(rgb_arr - bg_rgb, axis=-1) > 0.22
+    x0, x1 = int(w * 0.06), max(int(w * 0.06) + 1, int(w * 0.94))
+    row_ink = fg[:, x0:x1].mean(axis=1) > 0.035
+    bands = []
+    in_b, b0 = False, 0
+    for y, v in enumerate(row_ink):
+        if v and not in_b:
+            in_b, b0 = True, y
+        elif not v and in_b:
+            in_b = False
+            bands.append((b0, y))
+    if in_b:
+        bands.append((b0, h))
+    merged = []
+    gap_tol = max(2, int(h * 0.010))
+    for a0, a1 in bands:
+        if merged and a0 - merged[-1][1] <= gap_tol:
+            merged[-1] = (merged[-1][0], a1)
+        else:
+            merged.append((a0, a1))
+    substantive = sum(1 for a0, a1 in merged if (a1 - a0) >= max(4, int(h * 0.02)))
+    dense = bool(len(merged) >= 6 and substantive >= 3)
+    return {"denseSynthetic": dense, "bands": len(merged)}
 
 
 def from_oklab(lab):
