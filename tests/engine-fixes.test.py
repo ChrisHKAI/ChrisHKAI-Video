@@ -3055,5 +3055,86 @@ class V0828EngineImprovementTests(unittest.TestCase):
             self.assertIsNone(colors.toy_proportion_mismatch(fdir))
 
 
+class V0829EngineImprovementTests(unittest.TestCase):
+    def test_harvest_js_glyphs_and_run_mjs_follow_transitive_local_imports_and_aliases(self):
+        glyphs = load_script("glyphs_v0829", SCRIPTS / "glyphs.py")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fdir = Path(tmp)
+            (fdir / "beats").mkdir()
+            (fdir / "recipes").mkdir()
+            (fdir / "recipes/notebook-kit.js").write_text(
+                'export function buildPlaque(kit, glyph) {\n'
+                '  const a = kit.bannerLine(glyph, "零实习 · 海投500+碰壁");\n'
+                '  const b = kit.readoutBadge(glyph, { to: 3, suffix: " 大厂AI产品" });\n'
+                '  return [a, b];\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            (fdir / "beats/opening.js").write_text(
+                'import { buildPlaque } from "../recipes/notebook-kit.js";\n'
+                'export default function opening(ctx) { return buildPlaque(ctx.kit, ctx.glyph); }\n',
+                encoding="utf-8",
+            )
+            film_obj = {
+                "story": {"segments": [{"beat": "./beats/opening.js", "bars": 4}]},
+            }
+            got = glyphs.harvest_js_glyphs(fdir, film_obj)
+            all_chars = "".join(got.values())
+            for ch in "零实习·海投500+碰壁03大厂AI产品":
+                self.assertIn(ch, all_chars, f"expected transitive helper character {ch!r} in harvested glyphs ({got})")
+
+        run_src = (ROOT / "skills/creator-toy-intro/engine/run.mjs").read_text(encoding="utf-8")
+        self.assertIn('ALIASES["diff-anim"] = "diff"', run_src)
+        self.assertIn("collectJsDeps", run_src)
+        self.assertIn('more.includes("--local")', run_src)
+
+    def test_muddy_orange_ink_flags_dark_ink_on_mid_orange_and_passes_burnt_orange_cream_and_ivory(self):
+        import colors
+
+        # #161514 dark ink over #F5882E mid-orange -> muddy brown warning!
+        self.assertTrue(colors.is_muddy_orange_ink("#161514", "#F5882E"))
+        # #FFFBF5 warm cream over #C84B0E deep burnt orange -> crisp & clean!
+        self.assertFalse(colors.is_muddy_orange_ink("#FFFBF5", "#C84B0E"))
+        # #1A1E26 charcoal over #F4ECE1 warm ivory -> crisp & clean!
+        self.assertFalse(colors.is_muddy_orange_ink("#1A1E26", "#F4ECE1"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fdir = Path(tmp)
+            (fdir / "build").mkdir()
+            (fdir / "film.json").write_text(json.dumps({"format": {"fps": 30, "duration": 1, "size": [1920, 1080]}, "profile": {}, "posts": []}))
+            ring = [[[0, 0], [0.02, 0], [0.02, 0.03], [0, 0.03]]]
+            anim = {
+                "fps": 30, "sub": 1, "frames": 30, "samples": 30,
+                "scalars": {"fov": [30] * 30},
+                "objects": [
+                    {"name": "camera", "parent": "root", "camera": True, "tr": [50, 0.24, 0.95, 0, 0, 0, 1, 1, 1, 1]},
+                    {"name": "beat0_bad_plate", "parent": "root", "geo": {"type": "roundBox", "size": [0.28, 0.05, 0.006], "radius": 0.004}, "mat": {"type": "paper", "color": "#F5882E", "smooth": True}, "tr": [50, 0.34, 0, 0, 0, 0, 1, 1, 1, 1]},
+                    {"name": "beat0_bad_ln_0", "parent": "root", "letter": "拆", "line": "bad_ln", "geo": {"type": "curve", "rings": ring, "depth": 0.0005, "bevel": 0}, "mat": {"type": "type", "color": "#161514", "on": "#F5882E"}, "tr": [50, 0.34, 0.0035, 0, 0, 0, 1, 1, 1, 1]},
+                    {"name": "beat0_good_plate", "parent": "root", "geo": {"type": "roundBox", "size": [0.28, 0.05, 0.006], "radius": 0.004}, "mat": {"type": "paper", "color": "#C84B0E", "smooth": True}, "tr": [50, 0.24, 0, 0, 0, 0, 1, 1, 1, 1]},
+                    {"name": "beat0_good_ln_0", "parent": "root", "letter": "好", "line": "good_ln", "geo": {"type": "curve", "rings": ring, "depth": 0.0005, "bevel": 0}, "mat": {"type": "type", "color": "#FFFBF5", "on": "#C84B0E"}, "tr": [50, 0.24, 0.0035, 0, 0, 0, 1, 1, 1, 1]},
+                ],
+                "tracks": {},
+            }
+            (fdir / "build/anim.json").write_text(json.dumps(anim))
+            fc = colors.film_colours(fdir)
+            bad_row = next(t for t in fc["text"] if "beat0_bad_ln_0" in t["names"])
+            good_row = next(t for t in fc["text"] if "beat0_good_ln_0" in t["names"])
+            self.assertTrue(bad_row.get("muddyOrange"), bad_row)
+            self.assertFalse(good_row.get("muddyOrange", False), good_row)
+
+    def test_typesheet_heavy_ink_note_and_smooth_paper_and_toyblend_safety(self):
+        scene_src = (ROOT / "skills/creator-toy-intro/engine/scripts/scene.py").read_text(encoding="utf-8")
+        self.assertIn('spec.get("smooth")', scene_src)
+        self.assertIn('float(spec.get("emit", 0.12))', scene_src)
+
+        ts_src = (ROOT / "skills/creator-toy-intro/engine/scripts/typesheet.py").read_text(encoding="utf-8")
+        self.assertIn("笔画偏厚，密字建议对比 Medium", ts_src)
+
+        tb_src = (ROOT / "skills/creator-toy-intro/engine/lib/toyblend.py").read_text(encoding="utf-8")
+        self.assertIn("0.001 if bv is None else float(bv)", tb_src)
+        self.assertIn("safe_w, safe_d = max(w or 0.0, 1e-6), max(d or 0.0, 1e-6)", tb_src)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

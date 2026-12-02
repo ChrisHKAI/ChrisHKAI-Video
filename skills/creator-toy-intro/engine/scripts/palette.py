@@ -144,6 +144,9 @@ for k, r in bad:
     else:
         what = f"confetti {r['hex']}"
     print(f"  ! {what}: {r['contrast']:.1f}:1 on the stage, will not read")
+for r in (fc or {}).get("text", []):
+    if r.get("muddyOrange"):
+        print(f"  ! dark lettering {r['hex']} on mid-orange plaque/paper {r['on']} ({r['objects']} objects: {', '.join(r['names'])}) shades muddy brown in 3D — prefer deep burnt orange (#C84B0E) with warm cream ink (#FFFBF5) or warm ivory (#F2EAE0) with charcoal ink (#1A1E26)")
 for r in (fc or {}).get("cards", []):
     if r.get("melts"):
         print(f"  ! picture card {r['name']} ({r['image']}): {r['contrast']:.1f}:1 on the stage with a dark edge ({r['borderContrast']:.1f}:1) — wrap in a bright window frame or lift midtones so it does not vanish")

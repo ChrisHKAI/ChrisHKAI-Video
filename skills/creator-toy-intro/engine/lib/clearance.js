@@ -4601,6 +4601,304 @@ export function describeCrowdedBeatFrames(items) {
 }
 
 /**
+ * Detect foreground 3D beat props (`prism` hand-held pencils, `roundBox` flying sheets, `ellipsoid`, `tube`, `plate`)
+ * passing closer to the camera in front of active custom-beat 3D lettering (`kit.declareLine` / `kit.bannerLine` /
+ * `kit.readoutBadge`), which `lineBackdropClashes` (hero/uiBox only) and `propBlocksCard` (uiBox only) miss—for example
+ * a waved pencil tip crossing "不断进步" at 3.5 s or a falling resume slab crossing "零实习 · 海投500+碰壁" at 6.5 s.
+ */
+export function propBlocksText(anim, { aspect = 16 / 9, minDepthGap = 0.012, minSecs = 0.12, every = 2 } = {}) {
+  const objects = new Map(anim.objects.map((o) => [o.name, o]));
+  const fovs = anim.scalars?.fov;
+  if (!objects.has("camera") || !fovs?.length) return [];
+  const under = (o, root) => { for (let p = o; p; p = objects.get(p.parent)) if (p.name === root) return true; return false; };
+  const SKIP_PROP = /(?:_plate$|_rim$|_frame$|_stand$|_mat$|_trim$|wipe|(?:^|_)(?:floor|base|plinth|pedestal|pad|desk|stage|rostrum|wall|cyc|bg)$)/i;
+
+  const lineGroups = new Map();
+  const propsByBeat = new Map();
+  for (const o of anim.objects) {
+    const bm = o.name.match(/^(beat\d+)_/);
+    if (!bm || !o.geo || under(o, "hero") || SKIP_NAME.test(o.name)) continue;
+    const beat = bm[1];
+    if (o.letter && !o.pop && !o.mat?.outline && o.geo.type === "curve" && o.geo.rings?.length) {
+      const pts = o.geo.rings.flat();
+      const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+      const corners = [
+        [Math.min(...xs), Math.min(...ys), 0],
+        [Math.max(...xs), Math.min(...ys), 0],
+        [Math.min(...xs), Math.max(...ys), 0],
+        [Math.max(...xs), Math.max(...ys), 0],
+      ];
+      const key = o.step ? `${beat}_readout` : (o.line ? `${beat}_${o.line}` : o.name.replace(/\d+$/, ""));
+      if (!lineGroups.has(key)) lineGroups.set(key, { beat, chars: [] });
+      lineGroups.get(key).chars.push({ o, corners });
+      continue;
+    }
+    if (o.letter || o.mat?.outline || o.geo.type === "uiBox" || SKIP_PROP.test(o.name) || SKIP_PROP_MATS.has(o.mat?.type) || o.mat?.type === "spark") continue;
+    const spec = propBoundsSpec(o);
+    if (!spec || Math.max(...spec.h) * 2 > 0.42) continue;
+    const grp = groupKey(o);
+    if (!propsByBeat.has(beat)) propsByBeat.set(beat, new Map());
+    const bMap = propsByBeat.get(beat);
+    if (!bMap.has(grp)) bMap.set(grp, []);
+    bMap.get(grp).push({ o, spec });
+  }
+  if (!lineGroups.size || !propsByBeat.size) return [];
+
+  const sampleAt = trackReader(anim), SUB = anim.sub ?? 1;
+  const worldOf = (name, s, memo) => {
+    if (memo.has(name)) return memo.get(name);
+    const o = objects.get(name);
+    const local = sampleAt(name, s) ?? unpack(o.tr);
+    const w = o.parent && o.parent !== "root" ? compose(worldOf(o.parent, s, memo), local) : local;
+    memo.set(name, w);
+    return w;
+  };
+  const projOBB = (obb, camW, tanX, tanY) => {
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, dMin = Infinity, n = 0;
+    for (const p of obbCornersWorld(obb)) {
+      const lp = toLocal(camW, p);
+      if (lp[2] >= -0.05 || -lp[2] > 5.5) continue;
+      const nx = lp[0] / (-lp[2] * tanX), ny = lp[1] / (-lp[2] * tanY);
+      if (nx < x0) x0 = nx; if (nx > x1) x1 = nx;
+      if (ny < y0) y0 = ny; if (ny > y1) y1 = ny;
+      if (-lp[2] < dMin) dMin = -lp[2];
+      n++;
+    }
+    return n >= 4 ? { x0, x1, y0, y1, depth: dMin } : null;
+  };
+
+  const open = new Map(), out = [];
+  for (let f = 0; f < anim.frames; f += every) {
+    const s = f * SUB, t = f / anim.fps, memo = new Map();
+    const camW = worldOf("camera", s, memo);
+    const fovDeg = fovs[Math.min(s, fovs.length - 1)] ?? 30;
+    const tanY = Math.tan((fovDeg * Math.PI) / 360), tanX = tanY * aspect;
+    const seenNow = new Set();
+
+    for (const [lineKey, { beat, chars }] of lineGroups) {
+      const bProps = propsByBeat.get(beat);
+      if (!bProps?.size) continue;
+      const visChars = [];
+      for (const ch of chars) {
+        const w = worldOf(ch.o.name, s, memo);
+        if (Math.min(...w.s.map(Math.abs)) < 0.45) continue;
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, dSum = 0, ok = 0;
+        for (const lc of ch.corners) {
+          const lp = toLocal(camW, apply(w, lc));
+          if (lp[2] >= -0.05 || -lp[2] > 5.5) continue;
+          const nx = lp[0] / (-lp[2] * tanX), ny = lp[1] / (-lp[2] * tanY);
+          if (nx < x0) x0 = nx; if (nx > x1) x1 = nx;
+          if (ny < y0) y0 = ny; if (ny > y1) y1 = ny;
+          dSum += -lp[2]; ok++;
+        }
+        if (ok === 4 && x1 > -1 && x0 < 1 && y1 > -1 && y0 < 1) {
+          visChars.push({ c: ch.o.letter, idx: ch.o.letterIndex ?? 0, x0, x1, y0, y1, depth: dSum / 4 });
+        }
+      }
+      if (!visChars.length) continue;
+      visChars.sort((a, b) => a.idx - b.idx || a.x0 - b.x0);
+      const text = visChars.map((v) => v.c).join("");
+      const lineDepth = visChars.reduce((a, v) => a + v.depth, 0) / visChars.length;
+
+      for (const [grp, parts] of bProps) {
+        // Skip the plaque's own prefix group (e.g. `beat0_osub` for `beat0_osub_ln_`)
+        if (lineKey.startsWith(grp + "_")) continue;
+        const boxes = [];
+        for (const { o, spec } of parts) {
+          const w = worldOf(o.name, s, memo);
+          if (Math.min(...w.s.map(Math.abs)) < 0.05) continue;
+          const pr = projOBB(worldOBB(spec, w), camW, tanX, tanY);
+          if (pr && pr.depth < lineDepth - minDepthGap) boxes.push(pr);
+        }
+        if (!boxes.length) continue;
+        let hitChars = 0;
+        for (const vc of visChars) {
+          const cw = Math.max(1e-5, vc.x1 - vc.x0), chH = Math.max(1e-5, vc.y1 - vc.y0);
+          const blocked = boxes.some((b) => {
+            const ox = Math.min(vc.x1, b.x1) - Math.max(vc.x0, b.x0);
+            const oy = Math.min(vc.y1, b.y1) - Math.max(vc.y0, b.y0);
+            return ox > cw * 0.22 && oy > chH * 0.22;
+          });
+          if (blocked) hitChars++;
+        }
+        if (hitChars < 1) continue;
+        const k = `${grp}->${lineKey}`;
+        seenNow.add(k);
+        const cur = open.get(k);
+        if (!cur) open.set(k, { prop: grp, line: lineKey, text, chars: hitChars, from: t, to: t, peak: t });
+        else {
+          cur.to = t;
+          if (hitChars > cur.chars) Object.assign(cur, { chars: hitChars, peak: t, text });
+        }
+      }
+    }
+    for (const [k, c] of open) if (!seenNow.has(k)) { out.push(c); open.delete(k); }
+  }
+  out.push(...open.values());
+  return out.filter((c) => c.to - c.from >= minSecs - 1e-6).sort((a, b) => a.from - b.from || b.chars - a.chars);
+}
+
+export function describePropBlocksText(items) {
+  return items.map((m) => ({
+    kind: "warn",
+    ...m,
+    text: `${m.from.toFixed(1)}–${m.to.toFixed(1)} s: foreground prop ${m.prop} crosses in front of 3D lettering "${m.text}" (${m.line}, ${m.chars} char(s) occluded at ${m.peak.toFixed(2)} s)`,
+  }));
+}
+
+/**
+ * Detect custom-beat 3D props (`beat*_*`, such as a hand-held pencil, wand, or mug) that appear on stage, hide
+ * (`scale <= 0.01`) for a brief `0.12–1.60 s` gap (e.g. during a 0.5 s station glide), and pop back in within the
+ * same beat. Exempts lettering, stepped readout digits, particles/sparks, and wipe bars.
+ */
+export function blinkingBeatProps(anim, { minGapSecs = 0.12, maxGapSecs = 1.60, minVisSecs = 0.20, every = 1 } = {}) {
+  const objects = new Map(anim.objects.map((o) => [o.name, o]));
+  const under = (o, root) => { for (let p = o; p; p = objects.get(p.parent)) if (p.name === root) return true; return false; };
+  const SKIP_BLINK = /(?:_plate$|_rim$|_frame$|wipe|flash|pulse|blink|cursor|caret|spark|confetti|flake|bit|glow|beam|(?:^|_)(?:floor|base|stage|wall|cyc|bg)$)/i;
+
+  const groups = new Map();
+  for (const o of anim.objects) {
+    const bm = o.name.match(/^(beat\d+)_/);
+    if (!bm || !o.geo || under(o, "hero") || o.letter || o.step || o.pop || o.mat?.outline) continue;
+    if (o.geo.type === "uiBox" || SKIP_NAME.test(o.name) || SKIP_BLINK.test(o.name) || SKIP_PROP_MATS.has(o.mat?.type) || o.mat?.type === "spark") continue;
+    const grp = groupKey(o);
+    if (!groups.has(grp)) groups.set(grp, { beat: bm[1], parts: [] });
+    groups.get(grp).parts.push(o);
+  }
+  if (!groups.size) return [];
+
+  const sampleAt = trackReader(anim), SUB = anim.sub ?? 1;
+  const worldOf = (name, s, memo) => {
+    if (memo.has(name)) return memo.get(name);
+    const o = objects.get(name);
+    const local = sampleAt(name, s) ?? unpack(o.tr);
+    const w = o.parent && o.parent !== "root" ? compose(worldOf(o.parent, s, memo), local) : local;
+    memo.set(name, w);
+    return w;
+  };
+
+  const out = [];
+  for (const [grp, { parts }] of groups) {
+    const vis = [];
+    for (let f = 0; f < anim.frames; f += every) {
+      const s = f * SUB, t = f / anim.fps, memo = new Map();
+      const shown = parts.some((o) => {
+        const w = worldOf(o.name, s, memo);
+        return Math.min(...w.s.map(Math.abs)) >= 0.15 && w.p[1] > -1.0;
+      });
+      vis.push({ t, shown });
+    }
+    // Extract contiguous visible stretches
+    const runs = [];
+    for (const { t, shown } of vis) {
+      if (!shown) continue;
+      if (!runs.length || t - runs.at(-1)[1] > (every / anim.fps) * 1.6) runs.push([t, t]);
+      else runs.at(-1)[1] = t;
+    }
+    const solidRuns = runs.filter(([a, b]) => b - a >= minVisSecs - 1e-6);
+    for (let i = 1; i < solidRuns.length; i++) {
+      const gapFrom = solidRuns[i - 1][1], gapTo = solidRuns[i][0];
+      const gap = gapTo - gapFrom;
+      if (gap >= minGapSecs - 1e-6 && gap <= maxGapSecs + 1e-6) {
+        out.push({ prop: grp, from: +gapFrom.toFixed(2), to: +gapTo.toFixed(2), gap: +gap.toFixed(2) });
+        break;
+      }
+    }
+  }
+  return out.sort((a, b) => a.from - b.from);
+}
+
+export function describeBlinkingBeatProps(items) {
+  return items.map((m) => ({
+    kind: "warn",
+    ...m,
+    text: `${m.from.toFixed(2)}–${m.to.toFixed(2)} s: prop ${m.prop} blinks out for ${m.gap.toFixed(2)} s then pops back in within the same beat — keep hand-held tools/props continuously visible across glides`,
+  }));
+}
+
+/**
+ * Detect overlapping horizontal tabletop, plinth, or stage-trim `box`/`roundBox` slabs in contrasting colours whose
+ * top `+Y` faces sit within `< 0.45 mm` of each other (`coplanarTableTops`)—for example a desk `base` (`top y = 0.014`)
+ * paired with a perimeter `trim` (`top y = 0.014`), which `solidClashes` skips and `coplanarCards` (`uiBox` only) misses,
+ * causing diagonal Z-fighting stripes across the tabletop in Cycles.
+ */
+export function coplanarTableTops(anim, { maxYDiff = 0.00045, minOverlapShare = 0.25, minSecs = 0.25, every = 4 } = {}) {
+  const objects = new Map(anim.objects.map((o) => [o.name, o]));
+  const under = (o, root) => { for (let p = o; p; p = objects.get(p.parent)) if (p.name === root) return true; return false; };
+  const BUILTIN_SLAB = /^(panel_|strip_|glow_|stat_|wall|piece|sticker2d$|flake_|spark_|bit_|label\d+_|crown$|cta_floor$|floor$|blob$|logo$)/;
+
+  const slabs = [];
+  for (const o of anim.objects) {
+    if (!o.geo || under(o, "hero") || o.letter || o.mat?.outline || BUILTIN_SLAB.test(o.name) || SKIP_NAME.test(o.name)) continue;
+    if ((o.geo.type !== "box" && o.geo.type !== "roundBox") || !Array.isArray(o.geo.size) || o.geo.size.length < 3) continue;
+    if (o.mat?.type === "flake" || o.mat?.type === "glow" || o.mat?.type === "bubble") continue;
+    const [sx, sy, sz] = o.geo.size;
+    if (sx < 0.08 || sz < 0.06 || sy > 0.12) continue;
+    const col = typeof o.mat?.color === "string" ? o.mat.color.toUpperCase() : (o.mat?.key ?? "");
+    const bm = o.name.match(/^(beat\d+)_/);
+    slabs.push({ o, spec: { c: [0, 0, 0], h: [sx / 2, sy / 2, sz / 2] }, col, scope: bm ? bm[1] : "cta" });
+  }
+  if (slabs.length < 2) return [];
+
+  const sampleAt = trackReader(anim), SUB = anim.sub ?? 1;
+  const worldOf = (name, s, memo) => {
+    if (memo.has(name)) return memo.get(name);
+    const o = objects.get(name);
+    const local = sampleAt(name, s) ?? unpack(o.tr);
+    const w = o.parent && o.parent !== "root" ? compose(worldOf(o.parent, s, memo), local) : local;
+    memo.set(name, w);
+    return w;
+  };
+
+  const open = new Map(), out = [];
+  for (let f = 0; f < anim.frames; f += every) {
+    const s = f * SUB, t = f / anim.fps, memo = new Map();
+    const seenNow = new Set();
+    const placed = [];
+    for (const sl of slabs) {
+      const w = worldOf(sl.o.name, s, memo);
+      if (Math.min(...w.s.map(Math.abs)) < 0.2 || w.p[1] < -0.5) continue;
+      const obb = worldOBB(sl.spec, w);
+      // Must lie horizontally (+Y axis upright)
+      if (Math.abs(obb.axes[1][1]) < 0.98) continue;
+      const rx = Math.abs(obb.axes[0][0]) * obb.h[0] + Math.abs(obb.axes[2][0]) * obb.h[2];
+      const rz = Math.abs(obb.axes[0][2]) * obb.h[0] + Math.abs(obb.axes[2][2]) * obb.h[2];
+      placed.push({ ...sl, topY: obb.c[1] + obb.h[1], botY: obb.c[1] - obb.h[1], x0: obb.c[0] - rx, x1: obb.c[0] + rx, z0: obb.c[2] - rz, z1: obb.c[2] + rz });
+    }
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        const a = placed[i], b = placed[j];
+        if (a.scope !== b.scope || !a.col || !b.col || a.col === b.col) continue;
+        const dy = Math.abs(a.topY - b.topY);
+        if (dy > maxYDiff) continue;
+        const ox = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);
+        const oz = Math.min(a.z1, b.z1) - Math.max(a.z0, b.z0);
+        if (ox <= 0.005 || oz <= 0.005) continue;
+        const areaA = (a.x1 - a.x0) * (a.z1 - a.z0), areaB = (b.x1 - b.x0) * (b.z1 - b.z0);
+        const share = (ox * oz) / Math.max(1e-6, Math.min(areaA, areaB));
+        if (share < minOverlapShare) continue;
+        const k = `${a.o.name}|${b.o.name}`;
+        seenNow.add(k);
+        const cur = open.get(k);
+        if (!cur) open.set(k, { a: a.o.name, b: b.o.name, gapMm: +(dy * 1000).toFixed(2), share: +share.toFixed(2), from: t, to: t });
+        else { cur.to = t; if (dy * 1000 < cur.gapMm) cur.gapMm = +(dy * 1000).toFixed(2); }
+      }
+    }
+    for (const [k, c] of open) if (!seenNow.has(k)) { out.push(c); open.delete(k); }
+  }
+  out.push(...open.values());
+  return out.filter((c) => c.to - c.from >= minSecs - 1e-6).sort((a, b) => a.from - b.from);
+}
+
+export function describeCoplanarTableTops(items) {
+  return items.map((m) => ({
+    kind: "warn",
+    ...m,
+    text: `${m.from.toFixed(1)}–${m.to.toFixed(1)} s: horizontal slabs ${m.a} and ${m.b} share coplanar top faces (${m.gapMm.toFixed(1)} mm apart across ${Math.round(m.share * 100)}% XZ overlap) and will Z-fight in Cycles`,
+  }));
+}
+
+/**
  * Maximum outward Z arm-lift angle (radians) that keeps a toy's hands visible outside its head silhouette.
  * Slender-headed toys keep the full target angle (e.g. 2.5 rad); wide-headed chibi/sculpt toys clamp
  * toward an outward Victory-V (~1.6–1.8 rad) so short arms do not disappear behind the cheeks.

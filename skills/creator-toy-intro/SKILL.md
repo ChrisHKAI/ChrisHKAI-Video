@@ -386,3 +386,13 @@ film and names the three biggest problems with their times
   the toy and artwork to half size (`oversizedStageSlabs`). And match the 2D
   avatar's width-to-height proportions when sculpting (`toy_proportion_mismatch`
   catches chubby ~1:1 animals/mascots stretched into tall narrow bowling pins).
+- **Comfortable plaque typography and clean 3D staging**: for dense CJK plaques
+  (`零`, `壁`, `篇`, `礎`), prefer `Medium` over `Semibold`/`Bold` whenever
+  `typesheet` flags `> 37%` ink density, use `kit.bannerLine` / `kit.readoutBadge`
+  (zero-shadow, zero-bevel `bevel = 0`, smooth grain-free `paper`, and automatic
+  CJK↔ASCII `mixedGap` kerning), and pair deep burnt orange `#C84B0E` with warm
+  cream `#FFFBF5` (or warm ivory `#F4ECE1` with charcoal `#1A1E26`) rather than
+  near-black ink on mid-orange `#F5882E` (`muddyOrange`). Keep hand-held props
+  clear of 3D headlines (`propBlocksText`) and continuously visible across glides
+  (`blinkingBeatProps`), and step stage trim slabs `>= 2 mm` below main surfaces
+  so top `+Y` faces never Z-fight (`coplanarTableTops`).

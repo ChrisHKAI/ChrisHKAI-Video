@@ -223,11 +223,12 @@ def plate_mesh(name, w, d, t, corners, bevel, uv=None, outline=None):
         rim = [e for e in bm.edges if e.calc_face_angle(0) > 0.6]
         bmesh.ops.bevel(bm, geom=rim, offset=min(bevel, t / 2 - 1e-6), segments=4, profile=0.5, affect="EDGES", clamp_overlap=True)
     u0, v0, u1, v1 = uv or (0, 0, 1, 1)
+    safe_w, safe_d = max(w or 0.0, 1e-6), max(d or 0.0, 1e-6)
     layer = bm.loops.layers.uv.new("UVMap")
     for face in bm.faces:
         for lp in face.loops:
             x, _, z = lp.vert.co
-            lp[layer].uv = (u0 + (x / w + 0.5) * (u1 - u0), v0 + (z / d + 0.5) * (v1 - v0))
+            lp[layer].uv = (u0 + (x / safe_w + 0.5) * (u1 - u0), v0 + (z / safe_d + 0.5) * (v1 - v0))
     me = bpy.data.meshes.new(name)
     bm.to_mesh(me)
     bm.free()
@@ -277,7 +278,8 @@ def part_mesh(name, g, root):
     if t == "loop":
         return loop_mesh(name, g["pts"], g["radii"])
     if t == "plate":
-        return plate_mesh(name, g.get("w"), g.get("d"), g["t"], g.get("corner"), g.get("bevel", 0.001), g.get("uv"), g.get("outline"))
+        bv = g.get("bevel")
+        return plate_mesh(name, g.get("w"), g.get("d"), g["t"], g.get("corner"), 0.001 if bv is None else float(bv), g.get("uv"), g.get("outline"))
     if t == "mesh":
         return file_mesh(name, root / g["file"])
     raise ValueError(t)

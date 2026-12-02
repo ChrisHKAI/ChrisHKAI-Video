@@ -143,6 +143,8 @@ def film_colours(film):
         e = edges.get((h, b))
         if e and r["contrast"] < READ:  # an edged letter reads by its edge on the ground and its face on the edge
             r["edge"], r["contrast"] = e, min(contrast(e, b), contrast(h, e))
+        if b != STAGE.upper() and is_muddy_orange_ink(h, b):
+            r["muddyOrange"] = True
         return r
     text_rows = sorted((row(h, b, n) for (h, b), n in text.items()), key=lambda r: r["contrast"])
     # lettering on the stage beside the toy, in the toy's own colour (a gold line by a lemon): the two read as one.
@@ -243,6 +245,23 @@ def film_colours(film):
     mono_mismatch = monochrome_avatar_mismatch(film)
     prop_mismatch = toy_proportion_mismatch(film)
     return {"stage": STAGE, "toy": toy_rows, "text": text_rows, "confetti": conf_rows, "cards": card_rows, "monochromeMismatch": mono_mismatch, "proportionMismatch": prop_mismatch}
+
+
+def is_muddy_orange_ink(fg_hex, bg_hex):
+    """Near-black ink (`lum < 0.08`) on saturated mid-orange/amber-red (`#F07822`, `#F5882E`) passes 2D sRGB
+    3:1 math yet shades into dark burnt brown under 3D vignette/lighting, creating harsh chromatic eye strain.
+    Prefer deep burnt orange (`#C84B0E`) + warm cream ink (`#FFFBF5`) or warm ivory (`#F2EAE0`) + charcoal ink."""
+    try:
+        fg = rgb(fg_hex) if isinstance(fg_hex, str) else np.asarray(fg_hex, dtype=float)
+        bg = rgb(bg_hex) if isinstance(bg_hex, str) else np.asarray(bg_hex, dtype=float)
+        l_fg = float(linear(fg) @ [0.2126, 0.7152, 0.0722])
+        l_bg = float(linear(bg) @ [0.2126, 0.7152, 0.0722])
+        return bool(l_fg < 0.08 and bg[0] >= 0.82 and 0.34 <= bg[1] <= 0.58 and bg[2] <= 0.28 and l_bg < 0.42)
+    except Exception:
+        return False
+
+
+_is_muddy_orange_ink = is_muddy_orange_ink
 
 
 def monochrome_avatar_mismatch(film):

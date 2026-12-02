@@ -196,8 +196,16 @@ demo, their site's media library).
   ordered keyframe arrays (coalescing identical duplicate `t` keys and nudging
   same-`t` step cuts automatically without `NaN` tangents) or a single static
   `{ target, dist, elev, az }` pose object, and `readoutBadge` / `bannerLine`
-  automatically soften stark `#FFFFFF` ink on dark/mid plates just under the `0.85`
-  bloom knee (`#ECECEC`; pass `rawInk: true` to opt out). Keep settled toy poses
+  render crisp zero-shadow, zero-bevel (`bevel = 0`) `<1 mm` micro-relief over
+  smooth grain-free paper (`mat.smooth: true`), automatically insert CJK↔ASCII
+  cushions (`mixedGap`: `"海投500+碰壁"` breathes at `投|500+|碰` while keeping
+  `"38.2万"` tight, plus symmetric space around `·`), soften stark `#FFFFFF` ink on
+  dark/mid plates just under the `0.85` bloom knee (`#ECECEC`; pass `rawInk: true`
+  to opt out), and accept an optional `border` / `rimColor` 3D bezel. Never pair
+  near-black `#161514` ink on saturated mid-orange `#F07822`/`#F5882E` plaques
+  (Cycles shades mid-orange down into muddy brown; `palette` and `check` warn on
+  `muddyOrange`—use deep burnt orange `#C84B0E` with warm cream `#FFFBF5`, or warm
+  ivory `#F2EAE0` with charcoal `#1A1E26`). Keep settled toy poses
   within three-quarter or side profile (`|yaw| <= 1.35 rad`, or turn `head` toward
   the camera; `backTurnedHero` warns on `>= 0.75 s` rear silhouettes) and keep
   custom-beat camera `dist` close enough that the toy holds ~30–45% of frame height
@@ -314,8 +322,10 @@ the story page reads the film's own frames afterwards. Then:
 - `heavy` is the film's words (the beats' lines and the end card; the name is
   the role's first face, it means whatever the film chose, and a single face can
   also be written as `"PingFang TC:Semibold"` or `"PingFang SC:Medium"`—prefer
-  `Medium` or `Regular` over ultra-heavy CJK faces on multi-stroke characters like
-  `默`/`懂`/`藏` so inner counter holes stay airy and open at phone size, paired with
+  `Medium` or `Regular` over `Semibold`/`Bold`/`Heavy` CJK faces whenever dense
+  multi-stroke characters like `零`/`壁`/`篇`/`默`/`懂`/`藏` exceed ~37% ink density on
+  `build/type-sheet.jpg`, which annotates `（笔画偏厚，密字建议对比 Medium）` so inner
+  counter holes stay airy and open at phone size, paired with
   warm white `#FFF8F0` ink on coral/crimson `#D94E28` accent strips rather than
   glaring pure `#FFFFFF` on `#FF0000`), `display` a beat's
 own line in the creator's own face, `cjk` and `latin` the counter's unit and
@@ -387,10 +397,15 @@ readable is built in:
   above it): set by its baseline, a descender or a low stroke sinks into the
   floor. `check` says which letters sink, how deep and when.
 - Small lettering on a solid plaque, crossbar or badge (`em` under ~0.045 m)
-  stays flat-printed with `kit.picture()` rather than floating 3D `declareLine`
-  meshes in front of a box: floating 4–35 mm off a backing board casts offset
-  double shadows under the key light and smears every stroke. `check` warns
-  when small 3D lettering floats in front of a solid backing.
+  uses `kit.bannerLine` / `kit.readoutBadge` (zero-shadow `<1 mm` micro-relief,
+  `bevel = 0` so Blender's outward 2D-curve bevel never plugs CJK counters, smooth
+  grain-free paper, and `mixedGap` CJK↔ASCII kerning) or stays flat-printed with
+  `kit.picture()`, rather than floating 3D `declareLine` meshes in front of a box:
+  floating 4–35 mm off a backing board casts offset double shadows under the key
+  light and smears every stroke (`check` warns when small 3D lettering floats in
+  front of a solid backing, and `glyphs` automatically follows relative `.js`
+  imports such as `../recipes/helper.js` so custom plaques declared in shared
+  modules never miss outlines).
 - A finish (`finish`, the type material's own fields): `glass` (0–1: light
   through it, a logo's glassy facets), `shine: true` (a hard shine), `metal`
   (its roughness: chrome 0.08, brass 0.3), `side: "#hex"` (its sides and bevel
@@ -469,7 +484,11 @@ camera on it from the first frame of the beat to the last. Keep simultaneous
 hero picture cards side-by-side in camera space rather than popping a second
 card directly in front of the first (`cardScreenOverlaps`), arc hand-held
 props around the toy's head rather than lowering them across the eyes
-(`heroFaceOcclusions`), spawn downbeat confetti lower or to the sides so
+(`heroFaceOcclusions`) or active 3D headlines/plaques (`propBlocksText`), keep
+hand-held props continuously visible throughout a glide rather than hiding them
+mid-beat and popping them back (`blinkingBeatProps`), step overlapping stage
+trim slabs `>= 2 mm` below main tabletops so top `+Y` faces never Z-fight
+(`coplanarTableTops`), spawn downbeat confetti lower or to the sides so
 flakes do not shoot across 3D readouts (`confettiOverText`), and place
 foreground 3D headlines over clean dark floor below the toy's sandals and
 showcase card bottoms (`lineBackdropClashes` warns when letters cross over the

@@ -58,14 +58,53 @@ def merge_extra_glyphs(chars_by_role, extra):
     raise SystemExit('film.json "glyphs": expected a string or an object mapping face roles to characters')
 
 
+def _collect_local_js_modules(film_dir, seeds):
+    """Expand workspace-local `.js` entry modules (`beats/*.js`, `cta.prop.module`) transitively across relative
+    ES module imports (`import ... from "../recipes/kit.js"`) inside `film_dir` so shared workspace helper modules
+    contribute their 3D lettering characters too."""
+    root = Path(film_dir).resolve()
+    imp_pat = re.compile(r"""\b(?:import|export)\s+(?:[^"'`]*?\s+from\s+)?["'`](\.\.?/[^"'`]+)["'`]""")
+    queue = []
+    for rel in seeds:
+        if not isinstance(rel, str):
+            continue
+        p = (root / rel).resolve()
+        if p.is_file() and p.suffix == ".js" and (p == root or root in p.parents):
+            queue.append(p)
+    seen = []
+    visited = set()
+    while queue:
+        cur = queue.pop(0)
+        if cur in visited:
+            continue
+        visited.add(cur)
+        seen.append(cur)
+        src = cur.read_text(encoding="utf-8", errors="ignore")
+        src_clean = re.sub(r"/\*[\s\S]*?\*/", " ", src)
+        src_clean = re.sub(r"(?m)//.*$", " ", src_clean)
+        for m in imp_pat.finditer(src_clean):
+            spec = m.group(1)
+            cand = (cur.parent / spec).resolve()
+            if not cand.suffix:
+                cand = cand.with_suffix(".js")
+            if cand.is_file() and cand.suffix == ".js" and root in cand.parents and cand not in visited:
+                queue.append(cand)
+    return seen
+
+
 def harvest_js_glyphs(film_dir, film_json):
     """Harvest characters used by 3D lettering inside workspace-local custom beat and prop .js modules
-    (kit.line, glyph.geo, reads[].text, and *TEXT/*STR/*LINE/*NAME/*LABEL/*HOOK constants) while ignoring
-    comments and HTML-only storyboard descriptions so authors do not crash when editing beat copy."""
-    rels = [s.get("beat") for s in (film_json.get("story") or {}).get("segments") or [] if isinstance(s.get("beat"), str)]
+    (plus any relative workspace `.js` helpers they import) while ignoring comments and HTML-only storyboard blocks."""
+    seg_lists = list((film_json.get("story") or {}).get("segments") or []) + list(film_json.get("segments") or [])
+    rels = [
+        m for s in seg_lists if isinstance(s, dict)
+        for m in (s.get("beat"), s.get("module"))
+        if isinstance(m, str)
+    ]
     prop_mod = ((film_json.get("cta") or {}).get("prop") or {}).get("module")
     if isinstance(prop_mod, str):
         rels.append(prop_mod)
+    js_files = _collect_local_js_modules(film_dir, dict.fromkeys(rels))
     found = {"heavy": "", "display": "", "cjk": "", "latin": ""}
     str_lit = r"""(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`$\\])*)`)"""
     patterns = [
@@ -73,7 +112,7 @@ def harvest_js_glyphs(film_dir, film_json):
         re.compile(rf"""\b(?:const|let|var)\s+[A-Za-z0-9_]*(?:TEXT|STR|LINE|TITLE|SUB|HOOK|NAME|LABEL|SLOGAN|WORD|STAMP|BADGE|UNIT)[A-Za-z0-9_]*\s*=\s*(?:String\s*\([^?]*\?\?\s*)?{str_lit}""", re.I),
         re.compile(rf"""\bopts\.[A-Za-z0-9_]+\s*\?\?\s*{str_lit}"""),
         re.compile(rf"""\[\s*\.\.\.\s*{str_lit}\s*\]"""),
-        re.compile(rf"""\b(?:text|label|unit|prefix|fmt)\s*:\s*{str_lit}"""),
+        re.compile(rf"""\b(?:text|label|unit|prefix|suffix|fmt|title|sub)\s*:\s*{str_lit}"""),
         re.compile(rf"""\+\s*{str_lit}"""),
     ]
     # Also harvest static prefix/suffix chunks inside template literals with `${...}` interpolations
@@ -118,10 +157,7 @@ def harvest_js_glyphs(film_dir, film_json):
         if ch not in found[script_role]:
             found[script_role] += ch
 
-    for rel in dict.fromkeys(rels):
-        p = Path(film_dir) / rel
-        if not p.is_file() or p.suffix != ".js":
-            continue
+    for p in js_files:
         src = p.read_text(encoding="utf-8", errors="ignore")
         # Strip block & line comments and the trailing HTML-only `storyboard: { ... }` block
         src = re.sub(r"/\*[\s\S]*?\*/", " ", src)

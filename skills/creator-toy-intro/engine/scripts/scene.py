@@ -326,34 +326,40 @@ def material(spec):
             p.inputs["Metallic"].default_value = 1.0
             p.inputs["Roughness"].default_value = spec["metal"]
         L.new(p.outputs["BSDF"], out.inputs["Surface"])
-    elif kind == "paper":  # torn labels: matte paper with a little grain
-        tc = nt.nodes.new("ShaderNodeTexCoord")
-        nz = nt.nodes.new("ShaderNodeTexNoise")
-        nz.inputs["Scale"].default_value = 900.0
-        nz.inputs["Detail"].default_value = 6.0
-        L.new(tc.outputs["Object"], nz.inputs["Vector"])
-        mr = nt.nodes.new("ShaderNodeMapRange")
-        mr.inputs["To Min"].default_value = 0.88
-        mr.inputs["To Max"].default_value = 1.04
-        L.new(nz.outputs["Fac"], mr.inputs["Value"])
-        tint = nt.nodes.new("ShaderNodeMix")
-        tint.data_type = "RGBA"
-        tint.blend_type = "MULTIPLY"
-        tint.inputs["Factor"].default_value = 1.0
-        tint.inputs[6].default_value = rgba(spec["color"])
-        comb = nt.nodes.new("ShaderNodeCombineColor")
-        for ch in ("Red", "Green", "Blue"):
-            L.new(mr.outputs["Result"], comb.inputs[ch])
-        L.new(comb.outputs["Color"], tint.inputs[7])
-        bump = nt.nodes.new("ShaderNodeBump")
-        bump.inputs["Strength"].default_value = 0.08
-        L.new(nz.outputs["Fac"], bump.inputs["Height"])
-        p = principled(nt, "#ffffff", 0.82, 0.3)
-        L.new(tint.outputs[2], p.inputs["Base Color"])
-        L.new(tint.outputs[2], p.inputs["Emission Color"])
-        p.inputs["Emission Strength"].default_value = 0.12
-        L.new(bump.outputs["Normal"], p.inputs["Normal"])
-        L.new(p.outputs["BSDF"], out.inputs["Surface"])
+    elif kind == "paper":  # torn labels: matte paper with a little grain; `smooth: true` skips mottled bump noise on sky plaques
+        if spec.get("smooth"):
+            p = principled(nt, spec["color"], float(spec.get("rough", 0.72)), 0.25, coat=float(spec.get("coat", 0.03)))
+            p.inputs["Emission Color"].default_value = rgba(spec["color"])
+            p.inputs["Emission Strength"].default_value = float(spec.get("emit", 0.24))
+            L.new(p.outputs["BSDF"], out.inputs["Surface"])
+        else:
+            tc = nt.nodes.new("ShaderNodeTexCoord")
+            nz = nt.nodes.new("ShaderNodeTexNoise")
+            nz.inputs["Scale"].default_value = 900.0
+            nz.inputs["Detail"].default_value = 6.0
+            L.new(tc.outputs["Object"], nz.inputs["Vector"])
+            mr = nt.nodes.new("ShaderNodeMapRange")
+            mr.inputs["To Min"].default_value = 0.88
+            mr.inputs["To Max"].default_value = 1.04
+            L.new(nz.outputs["Fac"], mr.inputs["Value"])
+            tint = nt.nodes.new("ShaderNodeMix")
+            tint.data_type = "RGBA"
+            tint.blend_type = "MULTIPLY"
+            tint.inputs["Factor"].default_value = 1.0
+            tint.inputs[6].default_value = rgba(spec["color"])
+            comb = nt.nodes.new("ShaderNodeCombineColor")
+            for ch in ("Red", "Green", "Blue"):
+                L.new(mr.outputs["Result"], comb.inputs[ch])
+            L.new(comb.outputs["Color"], tint.inputs[7])
+            bump = nt.nodes.new("ShaderNodeBump")
+            bump.inputs["Strength"].default_value = 0.08
+            L.new(nz.outputs["Fac"], bump.inputs["Height"])
+            p = principled(nt, "#ffffff", 0.82, 0.3)
+            L.new(tint.outputs[2], p.inputs["Base Color"])
+            L.new(tint.outputs[2], p.inputs["Emission Color"])
+            p.inputs["Emission Strength"].default_value = float(spec.get("emit", 0.12))
+            L.new(bump.outputs["Normal"], p.inputs["Normal"])
+            L.new(p.outputs["BSDF"], out.inputs["Surface"])
     elif kind in ("stage", "floor") and LOOK.stage.get("light"):  # a light stage: white paper, the toy's shadow on it
         lighting.light_floor(nt, LOOK, out)
     elif kind == "stage":  # the CTA floor: glass in the stage's tone that mirrors the line, fading out far away

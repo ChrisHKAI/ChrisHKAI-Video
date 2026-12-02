@@ -2928,3 +2928,188 @@ test("v0.8.28: oversizedStageSlabs and crowdedBeatFrames catch wide desk planks 
   assert.equal(oversizedStageSlabs(animClean).length, 0, "compact 320 mm stacked block is not a tabletop slab");
   assert.equal(crowdedBeatFrames(animClean).length, 0, "exploded 4-layer artwork without extra bottom plaque stays clean");
 });
+
+test("v0.8.29: bannerLine/readoutBadge zero-bevel smooth paper, optional rim bezel, and mixedGap CJK-ASCII kerning", async () => {
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
+  const lettering = await import("../skills/creator-toy-intro/engine/lib/lettering.js");
+
+  const glyph = {
+    has: () => true,
+    adv: (k) => (k.endsWith("·") ? 0.5 : k.slice(-1).codePointAt(0) >= 0x2e80 ? 1.0 : 0.56),
+    geo: (_k, em, depth, bevel = 0.0002) => ({
+      type: "curve",
+      rings: [[[0, 0], [0.5 * em, 0], [0.5 * em, 0.72 * em], [0, 0.72 * em]]],
+      depth,
+      bevel,
+    }),
+  };
+
+  // 1) Default mixedGap = 0 stays 100% backward-compatible; mixedGap > 0 adds CJK<->ASCII cushions while keeping number+unit tight
+  const legacy = lettering.line(glyph, "海投500+碰壁", 0.024);
+  const comfort = lettering.line(glyph, "海投500+碰壁", 0.024, { mixedGap: 0.18 });
+  assert.ok(comfort.W > legacy.W + 0.005, `expected comfort mixedGap width (${comfort.W}) > legacy (${legacy.W})`);
+  const gapTou5 = comfort.items[2].x - comfort.items[1].x; // 投 -> 5
+  const gap50 = comfort.items[3].x - comfort.items[2].x;   // 5 -> 0
+  const gapPlusPeng = comfort.items[6].x - comfort.items[5].x; // + -> 碰
+  assert.ok(gapTou5 > gap50 * 1.6, "CJK->digit boundary gets breathing cushion while digits stay cohesive");
+  assert.ok(gapPlusPeng > gap50 * 1.15, "ASCII '+' -> CJK boundary gets breathing cushion");
+
+  const unitLine = lettering.line(glyph, "38万", 0.024, { mixedGap: 0.18 });
+  const latinWordLine = lettering.line(glyph, "38篇外", 0.024, { mixedGap: 0.18 });
+  const nonUnitLine = lettering.line(glyph, "38大", 0.024, { mixedGap: 0.18 });
+  assert.ok(unitLine.W < nonUnitLine.W, `digit + CJK unit ("38万" = ${unitLine.W}) stays tighter than digit + CJK noun ("38大" = ${nonUnitLine.W})`);
+  assert.ok(latinWordLine.W > unitLine.W);
+
+  // 2) bannerLine & readoutBadge declare bevel === 0, smooth grain-free paper, burnt-orange default, and optional 3D rim bezel
+  const tmp = mkdtempSync(join(tmpdir(), "cti-v0829-bk-"));
+  try {
+    writeFileSync(join(tmp, "toy.json"), JSON.stringify({ height: 0.12, joints: { body: { p: [0, 0.04, 0] } }, parts: [] }));
+    writeFileSync(join(tmp, "film.json"), JSON.stringify({ format: "16:9", toy: "toy.json" }));
+    const beatkitUrl = new URL("../skills/creator-toy-intro/engine/lib/beatkit.js", import.meta.url).href;
+    const res = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `const kit = await import(${JSON.stringify(beatkitUrl)});
+         const g = {
+           adv: () => 0.9,
+           has: () => true,
+           geo: (_k, em, depth, bevel = 0.0002) => ({ type: "curve", rings: [[[0,0],[0.4*em,0],[0.4*em,0.72*em],[0,0.72*em]]], depth, bevel }),
+         };
+         const added = [];
+         const add = (o) => added.push(o);
+         const b = kit.bannerLine(g, "零实习 · 海投500+碰壁", { plateColor: "#F4ECE1", color: "#1A1E26", border: 0.0028, rimColor: "#C84B0E" });
+         b.declare(add, "b0");
+         const r = kit.readoutBadge(g, { to: 3, suffix: " 大厂AI产品" });
+         r.declare(add, "r0");
+         const bLetter = added.find((o) => o.name.startsWith("b0_ln_") && o.letter);
+         const bPlate = added.find((o) => o.name === "b0_plate");
+         const bRim = added.find((o) => o.name === "b0_rim");
+         const rPlate = added.find((o) => o.name === "r0_plate");
+         const rLetter = added.find((o) => o.name.startsWith("r0_") && o.letter);
+         console.log(JSON.stringify({
+           bBevel: bLetter.geo.bevel,
+           bSmooth: bPlate.mat.smooth,
+           bEmit: bPlate.mat.emit,
+           bSampled: bPlate.mat.sampled,
+           hasRim: Boolean(bRim),
+           rimColor: bRim?.mat?.color,
+           rimWider: bRim.geo.size[0] > bPlate.geo.size[0] && bRim.geo.size[1] > bPlate.geo.size[1],
+           rPlateColor: rPlate.mat.color,
+           rSmooth: rPlate.mat.smooth,
+           rInk: rLetter.mat.color,
+           rBevel: rLetter.geo.bevel,
+         }));`,
+      ],
+      { env: { ...process.env, FILM: tmp }, encoding: "utf8" }
+    );
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    const out = JSON.parse(res.stdout.trim().split("\n").at(-1));
+    assert.equal(out.bBevel, 0, "bannerLine defaults to bevel = 0 so dense CJK counters never plug");
+    assert.equal(out.bSmooth, true, "bannerLine defaults to smooth grain-free paper");
+    assert.equal(out.bSampled, false);
+    assert.equal(out.hasRim, true, "border option creates 3D rim bezel");
+    assert.equal(out.rimColor, "#C84B0E");
+    assert.equal(out.rimWider, true);
+    assert.equal(out.rPlateColor, "#C84B0E", "readoutBadge defaults to burnt orange #C84B0E");
+    assert.equal(out.rSmooth, true);
+    assert.equal(out.rBevel, 0);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("v0.8.29: propBlocksText, blinkingBeatProps, and coplanarTableTops catch foreground prop occlusions, mid-beat prop blinks, and Z-fighting table slabs", async () => {
+  const {
+    propBlocksText,
+    describePropBlocksText,
+    blinkingBeatProps,
+    describeBlinkingBeatProps,
+    coplanarTableTops,
+    describeCoplanarTableTops,
+  } = await import("../skills/creator-toy-intro/engine/lib/clearance.js");
+
+  const fps = 30, frames = 60;
+  const fovs = Array(frames).fill(30);
+  const ring = [[[0, 0], [0.022, 0], [0.022, 0.028], [0, 0.028]]];
+
+  // 1) propBlocksText: foreground pencil tip crossing active 3D headline vs plaque's own backing plate & rear prop
+  const animBlocked = {
+    fps, sub: 1, frames: 24, samples: 24,
+    scalars: { fov: Array(24).fill(30) },
+    objects: [
+      { name: "camera", parent: "root", camera: true, tr: [250, 0.24, 0.95, ...QID, 1, 1, 1] },
+      { name: "beat2_gtop_plate", parent: "root", geo: { type: "roundBox", size: [0.28, 0.048, 0.006], radius: 0.004 }, mat: { type: "paper", color: "#F4ECE1", smooth: true }, tr: [250, 0.34, 0.02, ...QID, 1, 1, 1] },
+      { name: "beat2_gtop_rim", parent: "root", geo: { type: "roundBox", size: [0.286, 0.054, 0.006], radius: 0.005 }, mat: { type: "type", color: "#C84B0E" }, tr: [250, 0.34, 0.018, ...QID, 1, 1, 1] },
+      { name: "beat2_gtop_ln_0", parent: "root", letter: "真", letterIndex: 0, line: "gtop_ln", geo: { type: "curve", rings: ring, depth: 0.0005, bevel: 0 }, mat: { type: "type", color: "#1A1E26" }, tr: [249.97, 0.33, 0.0235, ...QID, 1, 1, 1] },
+      { name: "beat2_gtop_ln_1", parent: "root", letter: "实", letterIndex: 1, line: "gtop_ln", geo: { type: "curve", rings: ring, depth: 0.0005, bevel: 0 }, mat: { type: "type", color: "#1A1E26" }, tr: [250.00, 0.33, 0.0235, ...QID, 1, 1, 1] },
+      // Foreground waved pencil crossing right in front of "真实" at z = 0.14 (closer to camera at z = 0.95)
+      { name: "beat2_gpen_shaft", parent: "root", geo: { type: "roundBox", size: [0.016, 0.09, 0.016], radius: 0.004 }, mat: { type: "type", color: "#E68A2E" }, tr: [250.00, 0.335, 0.14, ...QID, 1, 1, 1] },
+      // Rear prop behind the plaque at z = -0.18 -> must NOT trigger
+      { name: "beat2_shelf_post", parent: "root", geo: { type: "box", size: [0.04, 0.25, 0.04] }, mat: { type: "type", color: "#3A322C" }, tr: [249.98, 0.30, -0.18, ...QID, 1, 1, 1] },
+    ],
+    tracks: {},
+  };
+  const blocked = describePropBlocksText(propBlocksText(animBlocked));
+  assert.equal(blocked.length, 1, JSON.stringify(blocked));
+  assert.match(blocked[0].text, /beat2_gpen crosses in front of 3D lettering "真实"/);
+
+  // Lowering the pencil below the plaque clears propBlocksText cleanly
+  const animClearPen = structuredClone(animBlocked);
+  animClearPen.objects.find((o) => o.name === "beat2_gpen_shaft").tr[1] = 0.16;
+  assert.equal(propBlocksText(animClearPen).length, 0);
+
+  // 2) blinkingBeatProps: hand-held pencil hides for 0.50 s mid-beat (f=18..33) then pops back in
+  const penTrack = [];
+  for (let f = 0; f < frames; f++) {
+    const shown = f < 18 || f >= 33 ? 1 : 0;
+    penTrack.push([f, 250.05, 0.14, 0.10, ...QID, shown, shown, shown]);
+  }
+  const digitTrack = [];
+  for (let f = 0; f < frames; f++) {
+    const shown = f % 10 < 5 ? 1 : 0;
+    digitTrack.push([f, 250.0, 0.38, 0.02, ...QID, shown, shown, shown]);
+  }
+  const animBlink = {
+    fps, sub: 1, frames, samples: frames,
+    scalars: { fov: fovs },
+    objects: [
+      { name: "camera", parent: "root", camera: true, tr: [250, 0.24, 0.95, ...QID, 1, 1, 1] },
+      { name: "beat2_gpen_body", parent: "root", geo: { type: "roundBox", size: [0.012, 0.075, 0.012], radius: 0.003 }, mat: { type: "type", color: "#E68A2E" }, tr: [250.05, 0.14, 0.10, ...QID, 1, 1, 1] },
+      { name: "beat2_cnt_d0", parent: "root", step: true, geo: { type: "curve", rings: ring, depth: 0.001 }, mat: { type: "type", color: "#FFFBF5" }, tr: [250.0, 0.38, 0.02, ...QID, 1, 1, 1] },
+    ],
+    tracks: { beat2_gpen_body: penTrack, beat2_cnt_d0: digitTrack },
+  };
+  const blinks = describeBlinkingBeatProps(blinkingBeatProps(animBlink));
+  assert.equal(blinks.length, 1, JSON.stringify(blinks));
+  assert.match(blinks[0].text, /prop beat2_gpen blinks out for 0\.53 s/);
+
+  // Keeping the pencil visible continuously produces 0 warnings
+  const steadyTrack = penTrack.map((r) => [...r.slice(0, 8), 1, 1, 1]);
+  assert.equal(blinkingBeatProps({ ...animBlink, tracks: { ...animBlink.tracks, beat2_gpen_body: steadyTrack } }).length, 0);
+
+  // 3) coplanarTableTops: contrasting horizontal `base` + `trim` with identical top +Y = 0.014 -> Z-fight warning!
+  const animZFight = {
+    fps, sub: 1, frames: 30, samples: 30,
+    scalars: { fov: Array(30).fill(30) },
+    objects: [
+      { name: "camera", parent: "root", camera: true, tr: [50, 0.24, 0.92, ...QID, 1, 1, 1] },
+      { name: "beat0_odesk_base", parent: "root", geo: { type: "roundBox", size: [0.46, 0.014, 0.30], radius: 0.004 }, mat: { type: "type", color: "#241C16" }, tr: [50, 0.007, 0, ...QID, 1, 1, 1] },
+      { name: "beat0_odesk_trim", parent: "root", geo: { type: "roundBox", size: [0.47, 0.014, 0.31], radius: 0.004 }, mat: { type: "type", color: "#B54A14" }, tr: [50, 0.007, 0, ...QID, 1, 1, 1] },
+    ],
+    tracks: {},
+  };
+  const zf = describeCoplanarTableTops(coplanarTableTops(animZFight));
+  assert.equal(zf.length, 1, JSON.stringify(zf));
+  assert.match(zf[0].text, /beat0_odesk_base and beat0_odesk_trim share coplanar top faces \(0\.0 mm apart/);
+
+  // Stepping trim down by 3 mm (top +Y = 0.011 vs 0.014) resolves Z-fighting cleanly
+  const animStepped = structuredClone(animZFight);
+  animStepped.objects[2].geo.size = [0.47, 0.010, 0.31];
+  animStepped.objects[2].tr[1] = 0.006; // topY = 0.011 vs 0.014 (3.0 mm gap)
+  assert.equal(coplanarTableTops(animStepped).length, 0);
+});

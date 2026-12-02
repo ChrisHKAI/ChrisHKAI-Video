@@ -156,6 +156,10 @@ When fixing a prop or card clash:
   `> 125°` away from the camera for `>= 0.75 s` on a custom-beat or CTA stage without looking back over its shoulder
   (`backTurnedHero`), warns when a wide `>= 520 mm` tabletop/platform slab spans `>= 55%` of the frame and forces the
   camera far back (`oversizedStageSlabs`), warns when a custom beat simultaneously crowds `3+` upright showcase cards,
-  a horizontal plaque, and a 3D headline onto one frame (`crowdedBeatFrames`), and warns when celebration sparks
+  a horizontal plaque, and a 3D headline onto one frame (`crowdedBeatFrames`), warns when a foreground 3D prop
+  (such as a waved pencil tip or falling sheet) crosses in front of active 3D lettering (`propBlocksText`),
+  warns when a custom-beat 3D prop blinks out (`0.12–1.60 s`) during a glide and pops back within the same beat
+  (`blinkingBeatProps`), warns when two overlapping horizontal stage/tabletop slabs in different colours put their
+  top `+Y` faces within `< 0.45 mm` so Cycles Z-fights across the table (`coplanarTableTops`), and warns when celebration sparks
   streak in front of the settled toy's eyes. `check.mjs` also warns when a final `story` end-card segment starts
   earlier than `story.events.cut` after a custom beat (which would flash the unused X-page stage before the cut).

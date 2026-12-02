@@ -117,16 +117,27 @@ function antiGlareInk(inkHex, plateHex, raw = false) {
   return "#" + [ir, ig, ib].map((c) => Math.round(c * k).toString(16).padStart(2, "0")).join("").toUpperCase();
 }
 
-// centred, flush-mounted 3D counter + label badge: outline-free micro-relief letters rooted cleanly into a matte paper
-// backing plate (< 1 mm front relief + shadow: false so Key-Sun shadows never plug < 2 mm CJK counter holes) and level by default
-export function readoutBadge(glyph, { from = 1, to, fmt, label = "", em = 0.056, labelEm = em * 0.78, gap = em * 0.36, padX = em * 1.1, padY = em * 0.45, depth = 0.006, plateColor: defPlate = "#FF4500", numColor: defNum = "#FFFFFF", labelColor: defLbl = "#FFD166", rawPlate: defRawPlate = false, rawInk: defRawInk = false } = {}) {
+function hexLuma(hex) {
+  if (typeof hex !== "string" || !/^#[0-9a-fA-F]{6}$/.test(hex)) return 0.2;
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+// centred, flush-mounted 3D counter + label badge: outline-free, bevel-free (`bevel = 0`) micro-relief letters rooted
+// cleanly into a smooth, noise-free matte paper backing plate (`shadow: false` + zero curve-bevel inflation so dense CJK
+// counters like 零/壁/篇/础 never plug up or cast blurry halos) and level by default
+export function readoutBadge(glyph, { from = 1, to, fmt, label = "", em = 0.056, labelEm = em * 0.78, gap = em * 0.36, mixedGap = 0.16, bevel = 0, padX = em * 1.35, padY = em * 0.72, depth = 0.006, border = 0, rimColor = null, smoothPlate = true, plateEmit = null, plateColor: defPlate = "#C84B0E", numColor: defNum = "#FFFBF5", labelColor: defLbl = "#FFE6BA", rawPlate: defRawPlate = false, rawInk: defRawInk = false } = {}) {
   const num = readout({ fmt, from, to, em, adv: glyph.adv });
-  const ln = label ? makeLine(glyph, label, labelEm, { edge: 0, track: 0.08 }) : null;
-  const letterDepth = Math.max(em * 0.045, 0.0014);
-  const letterBevel = Math.min(0.00018, em * 0.005);
+  const ln = label ? makeLine(glyph, label, labelEm, { edge: 0, track: 0.095, mixedGap }) : null;
+  const letterDepth = Math.min(0.0015, Math.max(em * 0.032, 0.0010));
+  const letterBevel = bevel ?? 0;
   const numW = num.width(to), lblW = ln ? ln.W : 0;
   const textW = numW + (lblW > 0 ? gap + lblW : 0);
-  const plateSize = [textW + padX, Math.max(em, labelEm) + padY, depth];
+  const plateSize = [textW + padX, Math.max(em * 0.84, labelEm * 0.84) + padY, depth];
+  const hasBorder = border > 0;
   let hasOutline = false;
   return {
     num, ln, numW, lblW, gap, textW, plateSize, em,
@@ -135,12 +146,19 @@ export function readoutBadge(glyph, { from = 1, to, fmt, label = "", em = 0.056,
       const safePlate = antiGlarePlate(plateColor, numColor, rawPlate);
       const safeNum = antiGlareInk(numColor, safePlate, rawInk);
       const safeLbl = antiGlareInk(labelColor, safePlate, rawInk);
-      const inkFinish = { on: plateColor, side: null, rough: 0.42, coat: 0.12, shadow: false };
+      const pLum = hexLuma(safePlate);
+      const inkFinish = { on: plateColor, side: null, rough: 0.54, coat: 0.12, shadow: false, sampled: false };
       for (const n of num.names) {
         add({ name: `${prefix}_${n.name}`, letter: n.key.split(":")[1], geo: glyph.geo(n.key, em, letterDepth, letterBevel), mat: { type: "type", color: safeNum, emit: 0.0, ...inkFinish }, anim: true, step: true, pop: true });
       }
       if (ln) declLine(add, `${prefix}_lbl`, ln, { color: safeLbl, emit: 0.0, depth: letterDepth, bevel: letterBevel, outline: hasOutline ? outline : false, edge: 0.07, finish: inkFinish });
-      add({ name: `${prefix}_plate`, geo: { type: "roundBox", size: plateSize, radius: plateSize[1] * 0.16 }, mat: { type: "paper", color: safePlate }, anim: true });
+      const pEmit = plateEmit ?? (pLum > 0.45 ? 0.30 : 0.18);
+      add({ name: `${prefix}_plate`, geo: { type: "roundBox", size: plateSize, radius: plateSize[1] * 0.18 }, mat: { type: "paper", color: safePlate, ...(smoothPlate ? { smooth: true, emit: pEmit, sampled: false } : {}) }, anim: true });
+      if (hasBorder) {
+        const rimSize = [plateSize[0] + border * 2, plateSize[1] + border * 2, depth];
+        const rCol = rimColor ?? (pLum > 0.45 ? "#3A4150" : "#232834");
+        add({ name: `${prefix}_rim`, geo: { type: "roundBox", size: rimSize, radius: rimSize[1] * 0.18 }, mat: { type: "type", color: rCol, emit: 0.05, rough: 0.44, coat: 0.08, sampled: false }, anim: true });
+      }
     },
     put(put, prefix, val, centerWorld, eyeWorld, scale = 1, { level = true } = {}) {
       if (typeof val !== "number" || !Number.isFinite(val)) {
@@ -150,6 +168,7 @@ export function readoutBadge(glyph, { from = 1, to, fmt, label = "", em = 0.056,
       const park = trs([centerWorld[0], -2, centerWorld[2]], qId(), HIDDEN);
       if (scale <= 0.01) {
         put(`${prefix}_plate`, park);
+        if (hasBorder) put(`${prefix}_rim`, park);
         for (const n of num.names) put(`${prefix}_${n.name}`, park);
         if (ln) placeLine(put, `${prefix}_lbl`, ln, () => [centerWorld[0], -2, centerWorld[2]], qId(), () => 0, { outline: hasOutline, depth: letterDepth });
         return;
@@ -158,9 +177,11 @@ export function readoutBadge(glyph, { from = 1, to, fmt, label = "", em = 0.056,
       const aimFrom = level ? [eye[0], centerWorld[1], centerWorld[2]] : centerWorld;
       const q = faceCam(eye, aimFrom);
       const root = trs(centerWorld, q, 1);
-      // Plate front sits just inside solid letter depth so ~0.6 mm of crisp micro-relief stands proud with zero gap
+      // Plate front sits just inside solid letter depth so ~0.6–0.8 mm of crisp micro-relief stands proud with zero gap
       const frontBack = hasOutline ? letterDepth + 0.0012 : letterDepth * 0.18;
-      put(`${prefix}_plate`, trs(apply(root, [0, em * 0.345, -(depth / 2 + frontBack)]), q, scale));
+      const plateZ = -(depth / 2 + frontBack);
+      put(`${prefix}_plate`, trs(apply(root, [0, em * 0.36, plateZ]), q, scale));
+      if (hasBorder) put(`${prefix}_rim`, trs(apply(root, [0, em * 0.36, plateZ - 0.0012]), q, scale));
       const grp = trs(centerWorld, q, scale);
       for (const [k, tr] of Object.entries(num.centerAt(val, grp, { afterWidth: lblW, gap }))) put(`${prefix}_${k}`, tr);
       if (ln) {
@@ -170,14 +191,17 @@ export function readoutBadge(glyph, { from = 1, to, fmt, label = "", em = 0.056,
     },
   };
 }
-// centred, flush-mounted 3D text banner plaque: outline-free micro-relief letters on a matte paper plate (shadow: false so
-// Key-Sun shadows never plug CJK counters like 前/程/序/员 on light plates), optically centred and level by default
-export function bannerLine(glyph, text, { em = 0.032, edge = 0.07, track = 0.08, padX = em * 1.15, padY = em * 0.52, depth = 0.006, plateColor: defPlate = "#241232", color: defColor = "#FFFFFF", emit: defEmit = 0.0, rawPlate: defRawPlate = false, rawInk: defRawInk = false } = {}) {
-  const ln = makeLine(glyph, text, em, { edge: 0, track });
-  const letterDepth = Math.max(em * 0.045, 0.0014);
-  const letterBevel = Math.min(0.00018, em * 0.005);
-  const plateSize = [ln.W + padX, em + padY, depth];
-  const inkMidY = (ln.stand + ln.low + ln.stand + (ln.high ?? em * 0.82)) * 0.5 - em * 0.02;
+// centred, flush-mounted 3D text banner plaque: outline-free, bevel-free (`bevel = 0`) micro-relief letters on a smooth
+// anti-glare matte paper plate (`shadow: false` + CJK↔ASCII `mixedGap` kerning + generous vertical margins so dense CJK
+// characters like 零/实/碰/壁/篇/础 stay open, sharp, and restful to read), optically centred and level by default
+export function bannerLine(glyph, text, { em = 0.032, edge = 0.07, track, mixedGap = 0.18, bevel = 0, padX = em * 1.45, padY = em * 0.78, depth = 0.006, border = 0, rimColor = null, smoothPlate = true, plateEmit = null, plateColor: defPlate = "#241232", color: defColor = "#FFFFFF", emit: defEmit = 0.0, rawPlate: defRawPlate = false, rawInk: defRawInk = false } = {}) {
+  const ln = makeLine(glyph, text, em, { edge: 0, track, mixedGap });
+  const letterDepth = Math.min(0.0015, Math.max(em * 0.032, 0.0010));
+  const letterBevel = bevel ?? 0;
+  const glyphSpanY = Math.max(em * 0.82, (ln.high ?? em * 0.82) - ln.low);
+  const plateSize = [ln.W + padX, glyphSpanY + padY, depth];
+  const inkMidY = ln.stand + (ln.low + (ln.high ?? em * 0.82)) * 0.5;
+  const hasBorder = border > 0;
   let hasOutline = false;
   return {
     ln, em, plateSize,
@@ -185,13 +209,21 @@ export function bannerLine(glyph, text, { em = 0.032, edge = 0.07, track = 0.08,
       hasOutline = Boolean(withOutline && outline);
       const safePlate = antiGlarePlate(plateColor, color, rawPlate);
       const safeInk = antiGlareInk(color, safePlate, rawInk);
-      declLine(add, `${prefix}_ln_`, ln, { color: safeInk, emit, depth: letterDepth, bevel: letterBevel, outline: hasOutline ? outline : false, edge, finish: { on: plateColor, side: null, rough: 0.42, coat: 0.12, shadow: false } });
-      add({ name: `${prefix}_plate`, geo: { type: "roundBox", size: plateSize, radius: plateSize[1] * 0.16 }, mat: { type: "paper", color: safePlate }, anim: true });
+      const pLum = hexLuma(safePlate);
+      declLine(add, `${prefix}_ln_`, ln, { color: safeInk, emit, depth: letterDepth, bevel: letterBevel, outline: hasOutline ? outline : false, edge, finish: { on: plateColor, side: null, rough: 0.54, coat: 0.12, shadow: false, sampled: false } });
+      const pEmit = plateEmit ?? (pLum > 0.45 ? 0.30 : 0.18);
+      add({ name: `${prefix}_plate`, geo: { type: "roundBox", size: plateSize, radius: plateSize[1] * 0.18 }, mat: { type: "paper", color: safePlate, ...(smoothPlate ? { smooth: true, emit: pEmit, sampled: false } : {}) }, anim: true });
+      if (hasBorder) {
+        const rimSize = [plateSize[0] + border * 2, plateSize[1] + border * 2, depth];
+        const rCol = rimColor ?? (pLum > 0.45 ? "#3A4150" : "#F58226");
+        add({ name: `${prefix}_rim`, geo: { type: "roundBox", size: rimSize, radius: rimSize[1] * 0.18 }, mat: { type: "type", color: rCol, emit: 0.06, rough: 0.44, coat: 0.08, sampled: false }, anim: true });
+      }
     },
     put(put, prefix, centerWorld, eyeWorld, scale = 1, { level = true } = {}) {
       const park = trs([centerWorld[0], -2, centerWorld[2]], qId(), HIDDEN);
       if (scale <= 0.01) {
         put(`${prefix}_plate`, park);
+        if (hasBorder) put(`${prefix}_rim`, park);
         placeLine(put, `${prefix}_ln_`, ln, () => [centerWorld[0], -2, centerWorld[2]], qId(), () => HIDDEN, { outline: hasOutline, depth: letterDepth });
         return;
       }
@@ -200,9 +232,11 @@ export function bannerLine(glyph, text, { em = 0.032, edge = 0.07, track = 0.08,
       const aimFrom = level ? [eye[0], centerWorld[1], centerWorld[2]] : centerWorld;
       const q = faceCam(eye, aimFrom);
       const root = trs(centerWorld, q, 1);
-      // Plate front sits just inside solid letter depth so ~0.6 mm of crisp micro-relief stands proud with zero gap
+      // Plate front sits just inside solid letter depth so ~0.6–0.8 mm of crisp micro-relief stands proud with zero gap
       const frontBack = hasOutline ? letterDepth + 0.0012 : letterDepth * 0.18;
-      put(`${prefix}_plate`, trs(apply(root, [0, inkMidY, -(depth / 2 + frontBack)]), q, scale));
+      const plateZ = -(depth / 2 + frontBack);
+      put(`${prefix}_plate`, trs(apply(root, [0, inkMidY, plateZ]), q, scale));
+      if (hasBorder) put(`${prefix}_rim`, trs(apply(root, [0, inkMidY, plateZ - 0.0012]), q, scale));
       placeLine(put, `${prefix}_ln_`, ln, (it) => apply(root, [it.x, ln.stand, 0]), q, () => scale, { outline: hasOutline, depth: letterDepth });
     },
   };

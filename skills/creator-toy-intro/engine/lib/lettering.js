@@ -17,9 +17,12 @@
 // Every letter says it is one ("letter": the character), so the checks never take a print or a logo for words.
 import { apply, trs, qMul, qEuler } from "./quat.js";
 
-const blank = (c) => /\s/.test(c);
+const blank = (c) => /\s/.test(c ?? "");
 const midDot = (c) => c === "·" || c === "・" || c === "•";
-const cjk = (c) => c.codePointAt(0) >= 0x2e80;
+const cjk = (c) => Boolean(c) && c.codePointAt(0) >= 0x2e80;
+const cjkWord = (c) => cjk(c) && !midDot(c);
+const asciiToken = (c) => Boolean(c) && !blank(c) && !midDot(c) && c.codePointAt(0) < 0x2e80;
+const cjkUnit = (c) => Boolean(c) && /^[万亿萬億年岁歲篇条條个個次倍天秒分時时周月季代后後版期集級级位名款家站步層层]$/.test(c);
 const lowest = (geo) => Math.min(0, ...geo.rings.flatMap((r) => r.map((p) => p[1])));
 const highest = (geo) => Math.max(0, ...geo.rings.flatMap((r) => r.map((p) => p[1])));
 export const DEPTH = 0.08; // em
@@ -58,17 +61,43 @@ export function facing(eye, at) {
 // by script when not given); edge: the reach of the edge it will have (em, as declareLine's), so it stands on its
 // edge. ln.low is the line's lowest point (a descender's, below the baseline); a line standing on a floor sets its
 // baseline at ln.stand above it
-export function line(glyph, text, em, { face = "heavy", track, edge = 0 } = {}) {
+export function line(glyph, text, em, { face = "heavy", track, edge = 0, mixedGap = 0 } = {}) {
   const chars = [...String(text)];
   const key = (c) => (face === "display" && glyph.has(`display:${c}`) ? `display:${c}` : `${face === "display" ? "heavy" : face}:${c}`);
   const missing = chars.filter((c) => !blank(c) && !glyph.has(key(c)));
   if (missing.length) throw new Error(`no lettering for ${missing.join("")}: run the glyph step (run.mjs glyphs); a character only a beat or a prop shows goes in film.json "glyphs"`);
   const gap = (c) => track ?? (cjk(c) ? TRACK.cjk : TRACK.latin);
-  // CJK middle dots ("·", "・") already carry generous built-in sidebearings (0.5–1.0 em); tighten adjacent spaces
-  // from 0.30 em to 0.05 em so "01年 · 前大厂程序员" never splits apart across a triple-wide chasm.
-  const spaceEm = (i) => (midDot(chars[i - 1]) || midDot(chars[i + 1]) ? 0.05 : 0.3);
-  const advs = chars.map((c, i) => (blank(c) ? spaceEm(i) : glyph.adv(key(c)) + gap(c)) * em);
-  const W = advs.reduce((a, b) => a + b, 0) - gap(chars[chars.length - 1] ?? "a") * em;
+  let advs, W;
+  if (mixedGap > 0) {
+    // Comfort-tuned CJK + Latin/digit plaque kerning ("盤古之白"): keeps numbers + CJK units ("38.2万", "01年")
+    // naturally cohesive while opening breathable cushions around embedded English/numbers ("海投500+碰壁", "大厂AI产品")
+    // and symmetric air around middle dots ("·").
+    const cjkGap = track ?? 0.095;
+    const latGap = track ?? TRACK.latin;
+    advs = chars.map((c, i) => {
+      const prev = chars[i - 1], next = chars[i + 1];
+      if (blank(c)) {
+        if (midDot(prev) || midDot(next)) return 0.09 * em;
+        if ((cjkWord(prev) && asciiToken(next)) || (asciiToken(prev) && cjkWord(next))) return mixedGap * em;
+        return 0.24 * em;
+      }
+      let step = glyph.adv(key(c));
+      if (next && !blank(next)) {
+        if (midDot(c) || midDot(next)) step += 0.055;
+        else if (asciiToken(c) && cjkWord(next)) step += /\d/.test(c) && cjkUnit(next) ? 0.075 : mixedGap;
+        else if (cjkWord(c) && asciiToken(next)) step += mixedGap;
+        else step += cjkWord(c) ? cjkGap : latGap;
+      }
+      return step * em;
+    });
+    W = advs.reduce((a, b) => a + b, 0);
+  } else {
+    // CJK middle dots ("·", "・") already carry generous built-in sidebearings (0.5–1.0 em); tighten adjacent spaces
+    // from 0.30 em to 0.05 em so "01年 · 前大厂程序员" never splits apart across a triple-wide chasm.
+    const spaceEm = (i) => (midDot(chars[i - 1]) || midDot(chars[i + 1]) ? 0.05 : 0.3);
+    advs = chars.map((c, i) => (blank(c) ? spaceEm(i) : glyph.adv(key(c)) + gap(c)) * em);
+    W = advs.reduce((a, b) => a + b, 0) - gap(chars[chars.length - 1] ?? "a") * em;
+  }
   let x = -W / 2;
   const items = [];
   chars.forEach((c, i) => {

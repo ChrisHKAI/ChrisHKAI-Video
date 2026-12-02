@@ -6,12 +6,12 @@
 //           check    before Blender, in plain words, what will break (render, estimate and animatic run it
 //                    first; the full render also wants the storyboard page clean and signed off; -- --force)
 //           clearance  frame-by-frame 3D clearance (toy, props/cards, end-card labels, edge crops, floating small type)
-//           diff     which frames to re-render after a motion or texture change (-- old.json new.json | -- --images a.jpg | -- --since build/render)
+//           diff     which frames to re-render after a motion or texture change (-- old.json new.json | -- --images a.jpg | -- --since build/render; alias: diff-anim)
 //           recipes  the film's own recipe scripts (film.json "recipes": cover cuts, stickers, logo…)
 //           fonts    the faces here that have every character the film shows (each film chooses its own)
 //           typesheet  the film's lines in the faces it might choose, at phone size, read back
 //                    (-- --faces "PingFang TC:Semibold,Lantinghei TC:Heavy") → build/type-sheet.jpg
-//           glyphs   3D lettering outlines in the faces film.json "type" chose → build/glyphs.json
+//           glyphs   3D lettering outlines in the faces film.json "type" chose (follows local .js imports too) → build/glyphs.json
 //           hero     the toy's parts → build/hero.json (look-dev reads it)
 //           ui       the platform page as HTML → assets/ui.png …, build/timeline.json
 //           anim     every object at every half frame → build/anim.json
@@ -26,7 +26,8 @@
 //           sample   a stretch at the final quality with its sound, to watch before the hours of the whole
 //                    (-- --from 6 --to 14, seconds; else the film's own beat, else 6–14 s) → out/<film>-sample.mp4
 //           previs   render all storyboard + compare preview frames in one pass (24 samples, 50% → build/previs)
-//           render   Blender Cycles frames → build/render/ (args after -- go to scene.py; --resume skips frames on disk)
+//           render   Blender Cycles frames → build/render/ (args after -- go to scene.py; --resume skips frames on disk;
+//                    --local forces local Blender for quick 3–5 frame spot-checks while keeping full renders on cloud GPUs)
 //           finish   bloom, vignette, grain, H.264 + AAC → out/ (and the effects-only cut), then covers and qa
 //           covers   each platform's covers cut from the last frame → out/covers/
 //           qa       the finished film's file, loudness, hits, exports → build/qa.txt, build/qa-sheet.jpg
@@ -71,6 +72,7 @@ const names = splitAt < 0 ? argv : argv.slice(0, splitAt);
 const extra = dash >= 0 ? argv.slice(dash + 1) : firstFlag >= 0 ? argv.slice(firstFlag) : [];
 const GROUPS = { data: ["recipes", "glyphs", "hero", "ui", "anim", "sound"] };
 const ALIASES = { score: "sound", audio: "sound" };
+ALIASES["diff-anim"] = "diff";
 const steps = names.flatMap((n) => GROUPS[n] ?? [ALIASES[n] ?? n]);
 if (!steps.length) {
   console.log("usage: FILM=<film folder> node engine/run.mjs <step|group>... [-- args]");
@@ -384,12 +386,32 @@ for (const [i, step] of steps.entries()) {
     case "hero": run("node", [fromSkill("engine/scripts/dump-hero.mjs")]); break;
     case "ui": run("node", [fromSkill("engine/scripts/build-ui.mjs"), ...more]); break;
     case "anim": {
-      // the lettering follows film.json and any workspace-local custom beat / prop .js modules
+      // the lettering follows film.json and any workspace-local custom beat / prop .js modules (plus relative .js helpers they import)
       const g = fromFilm("build/glyphs.json");
+      const collectJsDeps = (seeds) => {
+        const rootDir = fromFilm();
+        const impRe = /\b(?:import|export)\s+(?:[^"'`]*?\s+from\s+)?["'`](\.\.?\/[^"'`]+)["'`]/g;
+        const q = seeds.filter((p) => existsSync(p));
+        const seen = new Set();
+        while (q.length) {
+          const cur = q.shift();
+          if (seen.has(cur)) continue;
+          seen.add(cur);
+          const raw = readFileSync(cur, "utf8").replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/.*$/gm, " ");
+          for (const m of raw.matchAll(impRe)) {
+            let cand = join(dirname(cur), m[1]);
+            if (!cand.endsWith(".js") && existsSync(`${cand}.js`)) cand = `${cand}.js`;
+            if (cand.startsWith(rootDir) && existsSync(cand) && !seen.has(cand)) q.push(cand);
+          }
+        }
+        return [...seen];
+      };
       const glyphSources = [
         fromFilm("film.json"),
-        ...((film.story?.segments ?? []).map((s) => s?.beat).filter((b) => typeof b === "string" && b.endsWith(".js")).map((b) => fromFilm(b))),
-        ...(typeof film.cta?.prop?.module === "string" ? [fromFilm(film.cta.prop.module)] : []),
+        ...collectJsDeps([
+          ...((film.story?.segments ?? []).map((s) => s?.beat).filter((b) => typeof b === "string" && b.endsWith(".js")).map((b) => fromFilm(b))),
+          ...(typeof film.cta?.prop?.module === "string" ? [fromFilm(film.cta.prop.module)] : []),
+        ]),
       ].filter((p) => existsSync(p));
       const newestSrc = Math.max(0, ...glyphSources.map((p) => statSync(p).mtimeMs));
       if (!steps.slice(0, i).includes("glyphs") && (!existsSync(g) || statSync(g).mtimeMs < newestSrc)) {
@@ -473,22 +495,24 @@ for (const [i, step] of steps.entries()) {
       break;
     }
     case "render": {
-      // no --frames: the whole film, its frame count from film.json (duration × fps)
+      // no --frames: the whole film, its frame count from film.json (duration × fps); `-- --local` runs quick spot-checks on localBlender
+      const forceLocal = more.includes("--local");
+      const sceneMore = forceLocal ? more.filter((x) => x !== "--local") : more;
       const totalFrames = film.format.duration * film.format.fps;
-      const all = more.includes("--frames") ? [] : ["--frames", `1-${totalFrames}`];
-      const outIdx = more.indexOf("--out");
-      const outRel = outIdx >= 0 && more[outIdx + 1] ? more[outIdx + 1] : "build/render";
+      const all = sceneMore.includes("--frames") ? [] : ["--frames", `1-${totalFrames}`];
+      const outIdx = sceneMore.indexOf("--out");
+      const outRel = outIdx >= 0 && sceneMore[outIdx + 1] ? sceneMore[outIdx + 1] : "build/render";
       const outDir = fromFilm(outRel);
-      const isPreviewOut = /^(?:\.\/)?build\/(?:previs|eev)(?:\/|$)/.test(outRel.replace(/\\/g, "/")) && process.env.COLAB_ALL !== "1";
+      const isPreviewOut = (forceLocal || /^(?:\.\/)?build\/(?:previs|eev)(?:\/|$)/.test(outRel.replace(/\\/g, "/"))) && process.env.COLAB_ALL !== "1";
       const renderBin = isPreviewOut ? localBlender : blender;
-      const { purged, kept, broken } = purgeStaleResumeFrames(outDir, more, totalFrames);
+      const { purged, kept, broken } = purgeStaleResumeFrames(outDir, sceneMore, totalFrames);
       if (broken > 0) console.log(`(removed ${broken} truncated/mismatched frame(s) in ${outDir === fromFilm("build/render") ? "build/render" : outDir})`);
       if (purged > 0) console.log(`(invalidated ${purged} stale frame(s) in ${outDir === fromFilm("build/render") ? "build/render" : outDir}${kept > 0 ? `; kept ${kept} unchanged` : ""})`);
-      const seeded = seedResumeFrames(outDir, more, totalFrames);
+      const seeded = seedResumeFrames(outDir, sceneMore, totalFrames);
       if (seeded > 0) console.log(`(reused ${seeded} fresh pre-rendered frame(s) from build/sample or build/estimate)`);
       console.log(`\n${SLEEP_NOTE}`);
       const scPath = scene();
-      const bArgs = ["-b", "--factory-startup", "--python-exit-code", "1", "-P", scPath, "--", ...all, ...more];
+      const bArgs = ["-b", "--factory-startup", "--python-exit-code", "1", "-P", scPath, "--", ...all, ...sceneMore];
       const [cmd, args] = awake(renderBin, bArgs);
       const fbArgs = bArgs.includes("--resume") ? bArgs : [...bArgs, "--resume"];
       const fallback = !isPreviewOut && remoteFallback ? (() => { const [fc, fa] = awake(remoteFallback, fbArgs); return { bin: remoteFallback, cmd: fc, args: fa }; })() : null;

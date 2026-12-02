@@ -188,7 +188,8 @@ for label, _ in found:
     mine = [c for c in cells if c["face"] == label]
     okn = {s: sum(c["read"] == "ok" for c in mine if c["size"] == s) for s, _ in SIZES}
     cov = max(c["cover"] for c in mine)
-    head = f"{label}   读得出：大字 {okn['title']}/{len(LINES)}，小字 {okn['small']}/{len(LINES)}   墨量最多 {cov:.0%}" + ("（偏密）" if cov > 0.45 else "")
+    heavy_note = "（偏密）" if cov > 0.45 else ("（笔画偏厚，密字建议对比 Medium）" if cov > 0.37 and any(w in label for w in ("Semibold", "Bold", "Heavy", "Black", "W6")) else "")
+    head = f"{label}   读得出：大字 {okn['title']}/{len(LINES)}，小字 {okn['small']}/{len(LINES)}   墨量最多 {cov:.0%}" + heavy_note
     blocks.append((head, mine, okn, cov))
 sheet = Image.new("RGB", (20 + colw * 2, sum(50 + rowh * len(LINES) for _ in blocks) + 20), "#F4F2EE")
 d = ImageDraw.Draw(sheet)
